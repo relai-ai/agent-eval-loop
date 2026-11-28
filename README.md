@@ -52,10 +52,13 @@ Use RELAI to evaluate my coding agent on our recently merged PRs. Show me where
 it falls short. Then check with me before improving my coding agent's setup.
 ```
 
-RELAI builds tasks from those pull requests. Each task starts before the original fix, includes
-the repository and its toolchain, and scores the evaluated agent using hidden tests and reviewed
-checks. Any coding agent can run them. You get the solved rate, cost per solved task and the
-tasks where the agent fell short, then decide whether RELAI improves your setup.
+RELAI turns those pull requests into verified evals and scores your agent on whether its fixes
+work, whether you would merge them, and what they cost. With your approval, it then improves your
+setup and keeps only the changes that measurably help.
+
+**On the Vue repository, RELAI raised Claude Code's merge-ready rate from 23% to 49% with the same
+model.** Across 20 open-source repositories, only 43% of the fixes that passed the tests were
+merge-ready.
 
 <details>
 <summary>Full walkthrough: build tasks, evaluate and improve</summary>
@@ -75,7 +78,7 @@ This creates the tasks without running an agent on them.
 
 ```text
 Use RELAI's coding-evals skill to evaluate Claude Code on these evals and report
-the solved rate and cost per solved task
+the solved and merge-ready rates and cost per solved task
 ```
 
 This reports the agent's results on your tasks, with uncertainty and cost per solved task.
@@ -83,7 +86,7 @@ This reports the agent's results on your tasks, with uncertainty and cost per so
 **3. Improve your setup before you roll it out**
 
 ```text
-Use RELAI's improve skill to improve our CLAUDE.md and skills against these evals
+Use RELAI's improve skill to improve my coding agent's setup against these evals
 ```
 
 You get a branch with the improved setup, the solved rate with its noise before and after, cost
