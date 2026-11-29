@@ -34,7 +34,7 @@ Testing runs without release credentials. A separate publish job uses the protec
 environment and a GitHub App installed only on this repository, and verifies that the reconstructed
 release tree matches the tested tree before creating a write token.
 Feature PRs do not bump versions.
-[RELEASING.md](RELEASING.md) defines that process; the [README](README.md#updating) covers updates.
+[RELEASING.md](RELEASING.md) defines that process; the [installation guide](docs/installation.md#updating) covers updates.
 Project-owned copies have independent provenance and follow the template's
 [upgrade policy](skills/start/template/docs/upgrades.md), preserving adaptations and measurement identity.
 

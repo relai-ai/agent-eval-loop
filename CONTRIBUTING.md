@@ -113,7 +113,7 @@ Feature PRs do not bump versions. Describe behavior and project-copy migrations 
 GitHub generates release notes from the merged work. The manually triggered Release workflow
 prepares and tests a snapshot of `main`, then pushes the release commit directly to `main` with a tag and
 GitHub release. See [RELEASING.md](RELEASING.md) for that process.
-User update instructions are in the [README](README.md#updating).
+User update instructions are in the [installation guide](docs/installation.md#updating).
 
 Keep each pull request focused. Explain the problem, observable behavior changes, and validation
 results using the provided template. Note compatibility concerns, skipped checks, and any

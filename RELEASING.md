@@ -52,7 +52,7 @@ gh release create v0.1.0 --verify-tag --generate-notes --notes-file migration-no
 ```
 
 Substitute the actual version; add `--prerelease` only for an early-access release. Correct published
-defects with a higher version containing a fix or revert; never move published tags. See the [README](README.md#updating)
+defects with a higher version containing a fix or revert; never move published tags. See the [installation guide](docs/installation.md#updating)
 for user updates and the [project-copy policy](skills/start/template/docs/upgrades.md) for migrations.
 
 The workflow publishes immediately with generated change notes and the supplied project-copy notes.
