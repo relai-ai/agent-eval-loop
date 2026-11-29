@@ -1,27 +1,22 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
-    <img alt="agent-eval-loop by RELAI. Build evals first, then improve your agent against them. The loop: discover maps the behavior, eval builds the evals, improve makes measured changes, then repeat." src="assets/hero-light.svg" width="100%">
+    <img alt="agent-eval-loop by RELAI. Build evals first and improve your agent against them. The loop: discover maps the behavior, eval builds the evals, improve makes measured changes, then repeat." src="assets/hero-light.svg" width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <b>Eval-driven improvement for AI agents.</b><br>
-  A plugin for Claude Code, Codex and other coding agents, by RELAI (<i>Reliable AI</i>).
-</p>
-
-<p align="center">
-  <a href="#installation"><img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat-square&labelColor=1b2430&logo=claude&logoColor=white"></a>
-  <a href="#installation"><img alt="Codex plugin" src="https://img.shields.io/badge/Codex-plugin-5b7fff?style=flat-square&labelColor=1b2430"></a>
-  <a href="#installation"><img alt="Agent Skills compatible" src="https://img.shields.io/badge/Agent%20Skills-compatible-2e9d6e?style=flat-square&labelColor=1b2430"></a>
-  <a href="https://github.com/harbor-framework/harbor"><img alt="Evals use Harbor or native runners" src="https://img.shields.io/badge/evals-Harbor%20or%20native-d98a1f?style=flat-square&labelColor=1b2430"></a>
+  <a href="#manual-installation"><img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-d97757?style=flat-square&labelColor=1b2430&logo=claude&logoColor=white"></a>
+  <a href="#manual-installation"><img alt="Codex plugin" src="https://img.shields.io/badge/Codex-plugin-5b7fff?style=flat-square&labelColor=1b2430"></a>
+  <a href="#manual-installation"><img alt="Agent Skills compatible" src="https://img.shields.io/badge/Agent%20Skills-compatible-2e9d6e?style=flat-square&labelColor=1b2430"></a>
   <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-de5d4f?style=flat-square&labelColor=1b2430"></a>
   <a href="https://github.com/relai-ai/agent-eval-loop/discussions"><img alt="GitHub Discussions" src="https://img.shields.io/badge/community-discussions-8b6fd6?style=flat-square&labelColor=1b2430&logo=github&logoColor=white"></a>
 </p>
 
 <p align="center">
-  <a href="#installation"><b>Install</b></a> ·
-  <a href="#two-ways-to-use-it">Use cases</a> ·
+  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="#use-cases">Use cases</a> ·
+  <a href="#manual-installation">Manual installation</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#why-relai">Why RELAI</a> ·
   <a href="#how-relai-checks-each-eval">Eval checks</a> ·
@@ -32,36 +27,41 @@
 
 ---
 
-## Two ways to use it
+## Quick start
 
-RELAI helps you build evals, measure agent behavior and compare improvements. It runs through
-skills in your coding agent, with no separate RELAI service. You keep the tests, review tools
-and results in your own project. Each skill works independently; start where your question needs it.
+Ask Claude Code, Codex or another coding agent:
+
+```text
+Install the RELAI plugin from https://github.com/relai-ai/agent-eval-loop and use
+its coding-evals skill to evaluate my coding agent on recently merged PRs in this
+repository. Explain where it falls short and how to improve next.
+```
+
+RELAI builds evals in the [Harbor](https://www.harborframework.com/) format, which needs a
+container engine such as Docker or Podman to run them. After installing the plugin, your coding
+agent may ask you to reload or start a new session; if so, send the same request there.
+
+## Use cases
 
 ### Coding agents your team uses
 
 https://github.com/user-attachments/assets/c8002907-e339-4679-9328-246a66a2bea1
 
-For Claude Code, Codex, OpenHands or your own setup. Build tests from your team's work to
-measure whether a model, instruction file or skill improves results on your repositories:
+For Claude Code, Codex, OpenHands or your own setup. Build evals from your team's work to
+measure whether a model, instruction file or skill improves results on your repositories. Starting
+from the [Quick start](#quick-start) request, RELAI works in four steps:
 
-**Evaluate your coding agent on past work**
-
-```text
-Use RELAI to evaluate my coding agent on our recently merged PRs. Show me where
-it falls short. Then check with me before improving my coding agent's setup.
-```
-
-RELAI turns those pull requests into verified evals and scores your agent on whether its fixes
-work, whether you would merge them, and what they cost. With your approval, it then improves your
-setup and keeps only the changes that measurably help.
-
-**On the Vue repository, RELAI raised Claude Code's merge-ready rate from 23% to 49% with the same
-model.** Across 20 open-source repositories, only 43% of the fixes that passed the tests were
-merge-ready.
+1. **Build evals from your merged PRs.** Each eval starts at the commit before the fix, with the
+   original request and the fix's tests hidden. Any coding agent can run it.
+2. **Check each eval** before it scores your agent, as described in
+   [How RELAI checks each eval](#how-relai-checks-each-eval). You sign off on each one.
+3. **Score your agent like your reviewers would,** against standards RELAI drafts from your
+   instruction files, contributing guides and past review comments, which you confirm.
+4. **Improve and prove it.** On a branch, RELAI tries setup changes, reruns the same frozen evals
+   and keeps a change only if it helps beyond run-to-run noise.
 
 <details>
-<summary>Full walkthrough: build tasks, evaluate and improve</summary>
+<summary>Full walkthrough: build evals, evaluate and improve</summary>
 
 To run one step at a time, or to start at a later step, ask for each one:
 
@@ -72,7 +72,7 @@ Use RELAI's coding-evals skill to build 20 evals from the last six months of
 merged pull requests and reverts in {repository}
 ```
 
-This creates the tasks without running an agent on them.
+This creates the evals without running an agent on them.
 
 **2. Evaluate your coding agent**
 
@@ -81,7 +81,7 @@ Use RELAI's coding-evals skill to evaluate Claude Code on these evals and report
 the solved and merge-ready rates and cost per solved task
 ```
 
-This reports the agent's results on your tasks, with uncertainty and cost per solved task.
+This reports the agent's results on your evals, with uncertainty and cost per solved task.
 
 **3. Improve your setup before you roll it out**
 
@@ -94,7 +94,7 @@ per solved task, and the evals where the two setups differ.
 
 </details>
 
-[Task sources, grading safeguards and eval-project setup](docs/coding-evals.md).
+[Eval sources, grading safeguards and eval-project setup](docs/coding-evals.md).
 
 ### AI agents you build
 
@@ -110,8 +110,8 @@ in ./traces, and tell me where it is likely to fail
 ```
 
 This builds an **EvalsWiki** in `relai/wiki/`: requirements, ranked risks with supporting evidence,
-and questions about intended behavior. Traces are optional. From there, RELAI can build tests,
-record a baseline and compare changes on a branch, with a record of what it tried and rejected.
+and questions about intended behavior. Traces are optional. From there, RELAI can build evals,
+record a baseline and compare changes on a branch.
 
 <details>
 <summary>Full walkthrough: discover, evaluate and improve</summary>
@@ -121,21 +121,21 @@ Continue from the discovery request above:
 **2. Turn the risks into evals**
 
 ```text
-Use RELAI's eval skill to build tests for the top five risks and get a baseline
+Use RELAI's eval skill to build evals for the top five risks and get a baseline
 ```
 
-You get tests that run the real agent end to end, with graders you preview before
-they are frozen, and a baseline score for each risk.
+You get evals that run the real agent end to end, with graders you preview, and a baseline score
+for each risk.
 
 **3. Improve without regressions**
 
 ```text
-Use RELAI's improve skill to fix the failing tests without breaking the passing ones.
+Use RELAI's improve skill to fix the failing evals without breaking the passing ones.
 You may change prompts and tools, not the model
 ```
 
-You get a branch with the change, before-and-after scores on the same frozen tests, and a
-record of what was tried and rejected.
+You get a branch with the change, before-and-after scores on the same evals, and a record of what
+was tried and rejected.
 
 **Continue as new traces arrive:**
 
@@ -150,19 +150,7 @@ optimize task success first, then cost
 [review and annotate traces](docs/agent-evals.md#review-traces-in-an-app), or
 [bring an existing benchmark](docs/agent-evals.md#bring-your-own-benchmark).
 
-## Installation
-
-### Ask your coding agent
-
-Paste this into any coding agent. It picks the install method that fits that agent:
-
-```text
-Install the RELAI plugin from https://github.com/relai-ai/agent-eval-loop for this
-coding agent, following docs/installation.md in that repository. Tell me when to
-start a new session
-```
-
-Or run the commands yourself:
+## Manual installation
 
 ### Claude Code
 
@@ -179,32 +167,31 @@ codex plugin add relai@agent-eval-loop
 ```
 
 Start a new session after installing. Codex asks you to review and trust the optional hooks
-before they run. The hooks surface frozen-test edits and checker results in RELAI projects.
+before they run. The hooks surface frozen-eval edits and checker results in RELAI projects.
 
-[All installation methods and requirements](docs/installation.md), including other agents,
-Skills CLI, manual installation, hooks and troubleshooting. Bundled checkers need Python 3.11+;
-Harbor execution needs uv and a supported container engine. Native runners use their own
+[All installation methods and requirements](docs/installation.md), including other agents, Skills
+CLI, copying the skill folders yourself, hooks and troubleshooting. Bundled checkers need Python
+3.11+; Harbor execution needs uv and a supported container engine. Native runners use their own
 prerequisites. RELAI checks what the current task needs and reuses suitable project tooling.
 
 ### Updating
 
 [Update RELAI](docs/installation.md#updating) or [uninstall it](docs/installation.md#uninstalling)
 using the method you installed with.
-Plugin updates do not replace project-owned files or frozen tasks; preserve local adaptations
+Plugin updates do not replace project-owned files or frozen evals; preserve local adaptations
 using the linked project-copy policy.
 
 ## Why RELAI
 
 - **RELAI writes the evals.** It builds scenarios from traces, requirements and risks, including
   risks that have not appeared in failed runs. You review the scenarios and graders.
-- **Evals run the whole agent.** Harbor tasks run it end to end in a container with its tools
-  and data. A suitable project-native runner works too.
-- **Scores are inspectable and comparable.** Tests are frozen (fingerprinted before comparison).
-  Baselines and candidates use the same evaluation conditions. Reports explain uncertainty
-  and distinguish agent failures from infrastructure and judge errors.
-- **You control changes and spend.** Agree on scope, guardrails and budget. Review scenarios and
-  graders before runs. `relai/STATUS.md` records progress, pending decisions and spend when
-  managed state is useful.
+- **Evals run the whole agent** end to end with its tools and data, through Harbor or a suitable
+  project-native runner.
+- **Scores are inspectable and comparable.** Baselines and candidates run on the same frozen
+  evals under the same conditions. Reports explain uncertainty and distinguish agent failures
+  from infrastructure and judge errors.
+- **You control changes and spend.** Agree on scope, guardrails and budget. `relai/STATUS.md`
+  records progress, pending decisions and spend when managed state is useful.
 
 Results describe the evaluated scenarios, with no guarantee against every regression.
 [Understand evaluation, review and the limits of the results](docs/evaluation-and-review.md).
@@ -239,14 +226,13 @@ running the agent under test or making additional model calls.
 | `start` | Find the right starting point; initialize `relai/` only when needed. |
 | `discover` | Understand requirements, risks and open questions from code, docs or traces. |
 | `trace-review` | Build or adapt a project-owned app for reading traces and saving source-linked feedback. |
-| `eval` | Build and review tests, import a benchmark, or establish a baseline. |
+| `eval` | Build and review evals, import a benchmark, or establish a baseline. |
 | `improve` | Investigate failures and compare scoped changes against existing evidence. |
-| `loop` | Continue learning and improving as new traces, answers or tests arrive. |
-| `coding-evals` | Build tasks from coding work and evaluate your team's agent or setup. |
+| `loop` | Continue learning and improving as new traces, answers or evals arrive. |
+| `coding-evals` | Build evals from coding work and evaluate your team's agent or setup. |
 
-Each task leaves only the artifacts it needs. Trace review can work without eval setup or a
-`relai/` folder. Tests and managed records stay project-owned; see the guides for their layout
-and how to rerun them.
+Each request leaves only the files it needs. Trace review can work without eval setup or a
+`relai/` folder. The guides describe where these files live and how to rerun the evals.
 [Run, pause and resume an improvement loop](docs/agent-evals.md#stop-resume-or-schedule-a-loop).
 
 ## FAQ
@@ -261,9 +247,10 @@ paid processing and estimates run costs against your agreed budget.
 
 ### Where does my data go?
 
-Tasks and review artifacts stay in your chosen project by default. Configured model providers
-receive inputs needed for agent runs, judges or authorized trace processing. Local execution
-still uses those providers. Example judge and triage scripts redact declared secrets, not
+The plugin does not connect to any RELAI service; it sends nothing to RELAI. Evals and review
+artifacts stay in your chosen project by default. Configured model providers receive inputs
+needed for agent runs, judges or authorized trace processing. Local execution still uses those
+providers. Example judge and triage scripts redact declared secrets, not
 personal or customer data. Hosted runners require authorization and can receive source and logs.
 [Read the data-handling details](docs/coding-evals.md#data-and-credentials).
 
@@ -276,7 +263,7 @@ sandboxing. [Review the execution requirements](docs/installation.md#requirement
 
 ### Can I keep using the results without the plugin?
 
-Yes. Tests run through Harbor or your native runner, with rerun instructions. Project-owned
+Yes. Evals run through Harbor or your native runner, with rerun instructions. Project-owned
 `relai/` files remain after uninstalling. [Uninstalling and retaining artifacts](docs/installation.md#uninstalling).
 
 ## Documentation
@@ -293,3 +280,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, validation and review guidance
 our [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately using
 [SECURITY.md](SECURITY.md). Ask questions and share examples in
 [Discussions](https://github.com/relai-ai/agent-eval-loop/discussions).
+
+If RELAI helps your team, a star helps other teams find it.
+
+<p align="center">Made with ❤️ by <a href="https://relai.ai">RELAI</a></p>
