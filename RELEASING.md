@@ -59,7 +59,7 @@ The workflow publishes immediately with generated change notes and the supplied 
 To add a release introduction, edit the published release on GitHub, prepend the introduction, and
 retain the source commit, project-copy information, and generated changes.
 
-## Submit to OpenAI's plugin directory
+## Submit to plugin directories
 
 OpenAI's directory rejects packages with lifecycle hooks. From a released `main`, run
 `python3 scripts/openai_package.py`. It checks the Codex listing fields against OpenAI's limits
@@ -67,3 +67,6 @@ and writes `dist/relai-openai-X.Y.Z.zip`: the tracked plugin files without `hook
 the Codex manifest's `hooks` entry. Upload that ZIP on the
 [OpenAI Platform Plugins page](https://platform.openai.com/plugins), following OpenAI's
 [submission guide](https://developers.openai.com/plugins/deploy/submission).
+
+Plugin directories that ask for terms of service, including Anthropic's, use
+[`TERMS.md`](TERMS.md) on `main`: `https://github.com/relai-ai/agent-eval-loop/blob/main/TERMS.md`.

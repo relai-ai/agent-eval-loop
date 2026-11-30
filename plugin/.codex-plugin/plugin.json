@@ -20,7 +20,7 @@
     "websiteURL": "https://relai.ai",
     "supportURL": "https://relai.ai/contact",
     "privacyPolicyURL": "https://relai.ai/policies/Website-Privacy-Policy-July-29-2024.pdf",
-    "termsOfServiceURL": "https://relai.ai/policies/RELAI-Website-Terms-of-Use-Dec-3rd-2024.pdf",
+    "termsOfServiceURL": "https://github.com/relai-ai/agent-eval-loop/blob/main/TERMS.md",
     "category": "Productivity",
     "capabilities": [
       "Improvement loop",
