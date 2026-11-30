@@ -49,7 +49,7 @@ scenarios.
 
 ### Coding agents your team uses
 
-https://github.com/user-attachments/assets/c8002907-e339-4679-9328-246a66a2bea1
+https://github.com/user-attachments/assets/9485f088-f3c1-445f-8049-022094b213ad
 
 Measure whether a model, instruction file or skill improves Claude Code, Codex, OpenHands or your
 own setup on your repositories. From the [Quick start](#quick-start) request, RELAI:
