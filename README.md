@@ -20,6 +20,7 @@
   <a href="#skills">Skills</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="#documentation">Docs</a> ·
+  <a href="docs/papers/coding-agent-evals.pdf">Paper</a> ·
   <a href="DESIGN.md">Design</a>
 </p>
 
@@ -88,6 +89,9 @@ branch with the setup it kept and a before-and-after comparison (illustrative va
 | Cost per attempt | $0.40 | $0.65 |
 
 The branch also lists the changes RELAI tried and rejected.
+
+Read the [paper on evaluating and improving coding agents beyond test passing](docs/papers/coding-agent-evals.pdf)
+for the methodology and experimental results.
 
 <details>
 <summary>Full walkthrough: build evals, evaluate and improve</summary>
