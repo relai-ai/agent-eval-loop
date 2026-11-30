@@ -16,7 +16,7 @@ that serves it.
 ### 2. Build systems when the task warrants them
 
 Create structured workflows and supporting tools when scale, complexity, reliability, or
-expected reuse justifies them—even on the first attempt. For example, analyzing a large
+expected reuse justifies them, even on the first attempt. For example, analyzing a large
 volume of traces may warrant a systematic pipeline from the outset. Match the investment
 to the task’s demands and the system’s maintenance cost.
 

@@ -1,6 +1,6 @@
 ---
 name: trace-review
-description: Build or adapt a trace review app with persistent source-linked feedback, including review of findings, questions, scenarios or graders when needed. Use for a viewer or annotation UI; use discover for analysis without an app.
+description: Build or adapt a project-owned app for viewing agent traces and recording feedback linked to its source, such as a trace viewer, an annotation or labeling interface, or a review workspace for findings, open questions, scenarios or graders. Needs no eval setup. The deliverable is the app, not an analysis of the traces.
 ---
 
 # Build a trace review app

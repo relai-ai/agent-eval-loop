@@ -100,6 +100,8 @@ Match verification to what changed:
   scenarios; static walkthroughs and fresh-session executions must be reported separately.
   The [eval-validity cases](tests/behavior/eval-validity.md) cover changing conditions and
   consequential choices about how to preserve measurement validity.
+  The [improvement-decision scenarios](tests/behavior/improve-workflow-scenarios.md) cover a
+  read-only review of the `improve` skill's experiment choices.
 - **Copied contracts or verifier code:** explain the effect on existing project copies and
   frozen tasks. Updating the plugin does not automatically update those copies. Changes to
   measurement meaning require a documented repair and a comparable baseline.
@@ -110,9 +112,8 @@ changes, and qualify improvement claims with the attempts, costs, uncertainty, a
 ## Open a pull request
 
 Feature PRs do not bump versions. Describe behavior and project-copy migrations in the PR;
-GitHub generates release notes from the merged work. The manually triggered Release workflow
-prepares and tests a snapshot of `main`, then pushes the release commit directly to `main` with a tag and
-GitHub release. See [RELEASING.md](RELEASING.md) for that process.
+GitHub generates release notes from the merged work. See [RELEASING.md](RELEASING.md) for the
+release process.
 User update instructions are in the [installation guide](docs/installation.md#updating).
 
 Keep each pull request focused. Explain the problem, observable behavior changes, and validation

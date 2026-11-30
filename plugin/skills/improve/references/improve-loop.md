@@ -116,10 +116,6 @@ Explain consequential choices within existing authority without handing routine 
 back to the user. No fixed batch count, sequence, subagent requirement or analysis quota applies.
 Preserve the source references and distinctions needed for the next synthesis in existing work records.
 
-The context rationale is informed by [Lost in the Middle](https://arxiv.org/abs/2307.03172),
-[Anthropic's parallel research architecture](https://www.anthropic.com/research/multi-agent-research-system)
-and [context-engineering guidance](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents).
-They support attention to context and independent exploration, not the numeric heuristics above.
 Pilot useful batch sizes on representative material when that could improve analysis within budget.
 
 ## Establish comparable evidence
