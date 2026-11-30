@@ -1,6 +1,6 @@
 ---
 name: coding-evals
-description: Build and run agent-neutral coding evals from sessions, PRs or git history for a team's coding agent, including one developed here. Measure its baseline or compare models, versions, setup changes and agents. Use eval for application-agent scenarios and harnesses, and for agent-neutral tasks that are not coding work, such as personal or business assistants using mail, calendars or other services.
+description: Build and run evals for the coding agent a team uses, including one developed here. Tasks come from real sessions, pull requests or git history, and checks score the code change the agent makes in a repository. Measure its baseline, or compare models, versions, setups or other coding agents. Not for an application agent's conversations, tool use or business workflows.
 ---
 
 # Evals for coding agents

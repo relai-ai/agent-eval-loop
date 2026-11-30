@@ -1,6 +1,6 @@
 ---
 name: start
-description: Orient users on RELAI's capabilities, current eval status and next steps, or initialize RELAI records when a workflow needs them. Route clear requests directly to the relevant skill and reuse existing project infrastructure.
+description: Orient users on RELAI's capabilities, the project's current eval status and next steps, or initialize RELAI records when a workflow needs them. Use for open-ended requests, such as what RELAI can do or how to begin evaluating an agent, when the user has not yet named a specific outcome.
 ---
 
 # Start here
