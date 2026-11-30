@@ -101,9 +101,9 @@ policy later changes the evaluation and follows the *Frozen tests* rule.
 
 ## What the verifier guards against
 
-The library's docstring says what it trusts and what it cannot stop. In two rounds of review an
+The library's docstring says what it trusts and what it cannot stop. It defends against an
 added `conftest.py`, pytest options in `pyproject.toml`, a symlinked `tests/`, a stale `.pyc`, a
-hostile git config, a planted score file and a leftover process each defeated an earlier version;
+hostile git config, a planted score file and a leftover process;
 the defenses hold only for files the task lists, so list them. It is not a sandbox against an agent built to defeat its verifier; where the image
 allows, run the agent as a non-root user (`[agent].user`), and then set `[verifier] user = "root"`:
 Harbor does not fall back to root, and a non-root verifier records no reward (`check_task.py`

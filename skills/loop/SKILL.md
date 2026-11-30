@@ -1,6 +1,6 @@
 ---
 name: loop
-description: Continuously improve an AI agent from traces, feedback and evaluations through repeated learning and experiments. Use improve for a single fix or improvement and eval for a one-off evaluation run. Excludes scheduled prompts and polling.
+description: Continuously improve an AI agent under one agreement, repeating intake of new traces, feedback and evaluation results, experiments and verified changes, with approvals agreed up front. Use for continuous, autonomous or multi-iteration improvement as new evidence arrives, not for one fix or one evaluation run. Excludes scheduled prompts and polling.
 ---
 
 # Loop: learn from new traces, fix, repeat

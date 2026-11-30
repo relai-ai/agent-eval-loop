@@ -1,6 +1,6 @@
 ---
 name: discover
-description: Identify requirements, risks and open questions for an AI agent or LLM application from code, docs or traces; analyze failed runs, maintain its wiki, resolve questions and review risks. Excludes ordinary bugs outside an AI agent. Use trace-review to build a review app.
+description: Identify requirements, risks and open questions for an AI agent or LLM application from its code, docs or traces. Use to triage traces and failed runs, find failure patterns, resolve open questions, review risks or maintain the project's wiki. Produces analysis and maintained knowledge, without writing tests, changing the agent or building a review interface. Excludes ordinary bugs outside an AI agent.
 ---
 
 # Discover requirements and risks

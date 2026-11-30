@@ -16,17 +16,16 @@ In this repository, configure the `release` Actions environment:
   Keep it out of repository and organization secrets so other jobs cannot access it without
   the environment's protection rules.
 
-Replace the shared release app's bypass entry in the `Protect main` ruleset with the dedicated
-app's **Always allow** entry. Preserve the other actors and all existing protection rules.
-This exception lets the app push a tested release commit directly to `main`.
+In the `Protect main` ruleset, give the dedicated app an **Always allow** bypass entry, and keep
+the other actors and all existing protection rules. This exception lets the app push a tested
+release commit directly to `main`.
 
 ## Publish a release
 
 Feature PRs do not bump versions. To release merged work:
 
 1. Open **Actions → Release → Run workflow**, selecting **main**.
-2. For the first release, enter the current manifest version (`0.1.0`). After that, leave
-   version blank for the next patch, or enter a higher unused `X.Y.Z`.
+2. Leave version blank for the next patch, or enter a higher unused `X.Y.Z`.
 3. Leave early access disabled for a regular release. Supply project-copy migration notes when needed.
 4. After tests pass, approve the `release` environment deployment to let the publish job run.
 
@@ -48,7 +47,7 @@ If the push succeeds but GitHub release creation fails, finish that existing tag
 with its source commit and migration notes, rather than bumping again. After checking the tag:
 
 ```sh
-gh release create v0.1.0 --verify-tag --generate-notes --notes-file migration-notes.md
+gh release create vX.Y.Z --verify-tag --generate-notes --notes-file migration-notes.md
 ```
 
 Substitute the actual version; add `--prerelease` only for an early-access release. Correct published
