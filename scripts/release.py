@@ -12,8 +12,8 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFESTS = ("plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
-TEMPLATE = "skills/start/template/README.md"
+MANIFESTS = ("plugin/plugin.json", "plugin/.claude-plugin/plugin.json", "plugin/.codex-plugin/plugin.json")
+TEMPLATE = "plugin/skills/start/template/README.md"
 VERSION_FILES = (*MANIFESTS, TEMPLATE, "pyproject.toml", "uv.lock")
 
 
@@ -38,7 +38,7 @@ def versions(root: Path) -> dict[str, str]:
 
 def check(root: Path, expected: str | None = None) -> str:
     values = versions(root)
-    current = values["plugin.json"]
+    current = values[MANIFESTS[0]]
     version_tuple(current)
     if set(values.values()) != {current}:
         raise ValueError(f"release versions disagree: {values}")

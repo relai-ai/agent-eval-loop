@@ -54,14 +54,14 @@ adapts the integration to that boundary. Harbor with MCP service sidecars is the
 existing infrastructure does not fit; native integrations and isolated real services can also
 qualify. Checks grade authentic evidence such as service state, journals, replies or artifacts;
 criteria needing a trajectory are unmeasured when it is absent. Passing and failing controls
-validate the graders before trials. See [agent-neutral tests](../skills/eval/references/agent-neutral.md).
+validate the graders before trials. See [agent-neutral tests](../plugin/skills/eval/references/agent-neutral.md).
 
 ## Use a project-native runner
 
 RELAI can reuse a suitable project or benchmark runner instead of Harbor. The integration must
 run the real agent, record results and demonstrate containment; native execution does not
 require unused Harbor or container tools. Running on the host requires explicit authorization
-and reviewed sandboxing. See the [native execution contract](../skills/start/template/docs/native.md).
+and reviewed sandboxing. See the [native execution contract](../plugin/skills/start/template/docs/native.md).
 
 ## Continue with an improvement loop
 

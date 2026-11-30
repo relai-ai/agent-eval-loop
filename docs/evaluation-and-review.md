@@ -4,8 +4,8 @@
 
 RELAI connects evaluation results to the tests, evaluated revisions and decisions behind them.
 This guide explains what you review and how to interpret those results. The generated project
-contract remains authoritative for [terms](../skills/start/template/README.md#terms) and
-[working with the user](../skills/start/template/README.md#working-with-the-user).
+contract remains authoritative for [terms](../plugin/skills/start/template/README.md#terms) and
+[working with the user](../plugin/skills/start/template/README.md#working-with-the-user).
 
 ## Review and approve the work
 
@@ -38,7 +38,7 @@ To follow a run yourself while it is going, run `python3 relai/bin/summarize.py 
 reads the run records and shows trials finished of the total, trials not finished, outcomes and
 recorded cost, without estimates.
 
-Questions wait for a natural decision point: the end of `discover`; the start of an `eval` build, its scenario approval and grader preview; `coding-evals` scope, task and check approval and the budget before the first paid run; the first time LLM judges are scored; or a loop iteration's summary. You can hand build approvals to an independent review instead. Only a blocking safety call or conflicting requirement interrupts dependent work. The full list is in the [project contract](../skills/start/template/README.md#working-with-the-user).
+Questions wait for a natural decision point: the end of `discover`; the start of an `eval` build, its scenario approval and grader preview; `coding-evals` scope, task and check approval and the budget before the first paid run; the first time LLM judges are scored; or a loop iteration's summary. You can hand build approvals to an independent review instead. Only a blocking safety call or conflicting requirement interrupts dependent work. The full list is in the [project contract](../plugin/skills/start/template/README.md#working-with-the-user).
 
 ## Check tests and graders
 

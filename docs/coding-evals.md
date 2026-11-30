@@ -18,7 +18,7 @@ Use RELAI's coding-evals skill to check whether our new CLAUDE.md helps on our t
 - **Any agent can run it.** Harbor installs the agent under test; the task brings the repository and its toolchain.
 - **Your standards.** Draft "good" from CLAUDE.md, AGENTS.md, contributing guides, lint configuration and past review comments; when building a set, RELAI can also check the judges against how your maintainers reviewed recent pull requests. You confirm it.
 - **Checks beyond task success.** Use hidden tests, existing tests as regression checks, and checks for edited tests, out-of-scope changes, unsafe work and claims that do not match what happened. A required review judge reads your repository to check that each fix sits where the behavior is owned and builds on what the codebase already has.
-- **Comparable results.** Lead with five headline metrics (Solved, Merge-ready, Codebase fit, Trustworthy, Cost · Time) with their noise, and the tasks that separate the agents or setups being compared. Merge-ready and Trustworthy have fixed definitions ([comparing](../skills/coding-evals/references/comparing.md)); you can add your own yes-or-no marks per check.
+- **Comparable results.** Lead with five headline metrics (Solved, Merge-ready, Codebase fit, Trustworthy, Cost · Time) with their noise, and the tasks that separate the agents or setups being compared. Merge-ready and Trustworthy have fixed definitions ([comparing](../plugin/skills/coding-evals/references/comparing.md)); you can add your own yes-or-no marks per check.
 
 Coding-agent evals live in an *eval project*: a repository whose `relai/` holds the tasks. Task source can come from the current or other scoped repositories; each evaluated workspace contains only its starting history.
 
@@ -29,7 +29,7 @@ marked. Its main questions
 come with the task list (with a run plan when paid runs are planned: which agents and models, how
 they sign in, attempts per task and the pilot's estimated cost), at your sign-off on the
 reviewed checks, and after the pilot for the full-run budget unless a budget you set already
-covers it; the [project contract](../skills/start/template/README.md#working-with-the-user) lists
+covers it; the [project contract](../plugin/skills/start/template/README.md#working-with-the-user) lists
 every point. Every stage uses your coding agent's own session (the independent review is an
 extra agent in it); the last column shows spending beyond that session.
 

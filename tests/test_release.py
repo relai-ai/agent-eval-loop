@@ -15,9 +15,9 @@ import textwrap
 import tomllib
 import unittest
 
-from helpers import PLUGIN
+from helpers import REPO
 
-spec = importlib.util.spec_from_file_location("relai_release", PLUGIN / "scripts/release.py")
+spec = importlib.util.spec_from_file_location("relai_release", REPO / "scripts/release.py")
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
@@ -31,7 +31,7 @@ class ReleaseTest(unittest.TestCase):
         for name in (*release.VERSION_FILES, "scripts/release.py", ".gitignore"):
             destination = self.root / name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(PLUGIN / name, destination)
+            shutil.copyfile(REPO / name, destination)
         (self.root / "CHANGELOG.md").write_text("Release notes live in GitHub Releases.\n")
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "Release test")
@@ -67,7 +67,7 @@ class ReleaseTest(unittest.TestCase):
         return release.prepare(self.root, target)
 
     def workflow_step(self, name):
-        workflow = (PLUGIN / ".github/workflows/release.yml").read_text()
+        workflow = (REPO / ".github/workflows/release.yml").read_text()
         step = workflow.split(f"      - name: {name}\n", 1)[1].split("      - name:", 1)[0]
         lines = []
         for line in step.split("        run: |\n", 1)[1].splitlines():
@@ -100,14 +100,14 @@ class ReleaseTest(unittest.TestCase):
 
     def test_bump_preserves_dependencies_metadata_and_changelog(self):
         lock_before = tomllib.loads((self.root / "uv.lock").read_text())
-        manifest_before = json.loads((self.root / "plugin.json").read_text())
+        manifest_before = json.loads((self.root / "plugin/plugin.json").read_text())
         self.bump()
         self.assertEqual(release.check(self.root, self.target), self.target)
         lock_after = tomllib.loads((self.root / "uv.lock").read_text())
         lock_before["package"][0]["version"] = self.target
         self.assertEqual(lock_before, lock_after)
         manifest_before["version"] = self.target
-        self.assertEqual(manifest_before, json.loads((self.root / "plugin.json").read_text()))
+        self.assertEqual(manifest_before, json.loads((self.root / "plugin/plugin.json").read_text()))
         self.assertEqual((self.root / "CHANGELOG.md").read_text(), "Release notes live in GitHub Releases.\n")
 
     def test_dry_run_and_invalid_versions_write_nothing(self):
@@ -146,7 +146,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual((self.root / "feature.txt").read_text(), "new feature\n")
         self.assertEqual(self.git("merge-base", first["sha"], second["sha"]), first["sha"])
         self.assertEqual(self.git("rev-parse", "main"), second_source)
-        self.assertEqual(json.loads(self.git("show", "main:plugin.json"))["version"], first["version"])
+        self.assertEqual(json.loads(self.git("show", "main:plugin/plugin.json"))["version"], first["version"])
 
     def test_first_release_can_use_current_manifest_version_without_metadata_changes(self):
         before = self.snapshot()

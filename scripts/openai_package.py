@@ -1,4 +1,4 @@
-"""Build the ZIP for OpenAI's plugin directory: the tracked plugin files without lifecycle hooks.
+"""Build the ZIP for OpenAI's plugin directory: the tracked files in plugin/ without lifecycle hooks.
 
 OpenAI's directory rejects packages that contain lifecycle hooks, so the ZIP leaves out
 `hooks/` and the Codex manifest's `hooks` entry. GitHub installs keep the hooks.
@@ -14,6 +14,7 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+PLUGIN = "plugin"
 MANIFEST = ".codex-plugin/plugin.json"
 EXCLUDED = ("hooks/",)
 CATEGORIES = {
@@ -43,22 +44,23 @@ def listing_problems(manifest: dict, root: Path) -> list[str]:
     return problems
 
 
-def tracked_files(root: Path) -> list[str]:
-    output = subprocess.run(["git", "ls-files", "-z"], cwd=root, check=True, capture_output=True).stdout
+def tracked_files(plugin: Path) -> list[str]:
+    output = subprocess.run(["git", "ls-files", "-z", "--", "."], cwd=plugin, check=True, capture_output=True).stdout
     return sorted(name for name in output.decode().split("\0") if name and not name.startswith(EXCLUDED))
 
 
 def build(root: Path, out_dir: Path) -> Path:
-    manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    plugin = root / PLUGIN
+    manifest = json.loads((plugin / MANIFEST).read_text(encoding="utf-8"))
     manifest.pop("hooks", None)
-    problems = listing_problems(manifest, root)
+    problems = listing_problems(manifest, plugin)
     if problems:
         raise ValueError("OpenAI listing problems:\n- " + "\n- ".join(problems))
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / f"relai-openai-{manifest['version']}.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name in tracked_files(root):
-            path = root / name
+        for name in tracked_files(plugin):
+            path = plugin / name
             if path.is_symlink() or not path.is_file():
                 raise ValueError(f"{name} is not a regular file")
             if name == MANIFEST:
