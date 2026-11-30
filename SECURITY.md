@@ -46,7 +46,7 @@ depend on the coding agent, selected runner, container engine, and project integ
   detects several forms of test manipulation. It is not a security boundary against an agent
   running as root that attacks the toolchain or races verifier installation.
 
-See [DESIGN.md](DESIGN.md#known-limits) for architectural limits. Suspected credential leaks,
+Suspected credential leaks,
 unexpected data transfers, unauthorized execution, path escapes, and bypasses of documented
 integrity guarantees are appropriate security reports. Ordinary installation problems and
 scoring disagreements without a security impact can use the bug report template.
