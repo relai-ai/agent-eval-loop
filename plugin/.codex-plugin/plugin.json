@@ -19,7 +19,7 @@
     "brandColor": "#5B7FFF",
     "websiteURL": "https://relai.ai",
     "supportURL": "https://relai.ai/contact",
-    "privacyPolicyURL": "https://relai.ai/policies/Website-Privacy-Policy-July-29-2024.pdf",
+    "privacyPolicyURL": "https://github.com/relai-ai/agent-eval-loop/blob/main/PRIVACY.md",
     "termsOfServiceURL": "https://github.com/relai-ai/agent-eval-loop/blob/main/TERMS.md",
     "category": "Productivity",
     "capabilities": [

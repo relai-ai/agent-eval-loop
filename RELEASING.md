@@ -67,5 +67,7 @@ the Codex manifest's `hooks` entry. Upload that ZIP on the
 [OpenAI Platform Plugins page](https://platform.openai.com/plugins), following OpenAI's
 [submission guide](https://developers.openai.com/plugins/deploy/submission).
 
-Plugin directories that ask for terms of service, including Anthropic's, use
-[`TERMS.md`](TERMS.md) on `main`: `https://github.com/relai-ai/agent-eval-loop/blob/main/TERMS.md`.
+Plugin directories, including Anthropic's, take their terms of service and privacy policy URLs
+from `main`: `https://github.com/relai-ai/agent-eval-loop/blob/main/TERMS.md` for
+[`TERMS.md`](TERMS.md) and `https://github.com/relai-ai/agent-eval-loop/blob/main/PRIVACY.md` for
+[`PRIVACY.md`](PRIVACY.md).
