@@ -3,15 +3,26 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+from pathlib import Path
 import re
+import tempfile
 import unittest
 from urllib.parse import unquote, urlsplit
+import zipfile
 
 from helpers import EXAMPLES, PLUGIN, TEMPLATE
 
-spec = importlib.util.spec_from_file_location("relai_release", PLUGIN / "scripts/release.py")
-release = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(release)
+
+def load_script(name: str):
+    spec = importlib.util.spec_from_file_location(f"relai_{name}", PLUGIN / f"scripts/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+release = load_script("release")
+openai_package = load_script("openai_package")
 
 
 def guidance():
@@ -48,6 +59,17 @@ class PluginTest(unittest.TestCase):
             if not (EXAMPLES / name).is_file():
                 missing.append(f"examples/{name}")
         self.assertEqual(missing, [])
+
+    def test_openai_package_has_no_hooks(self):
+        with tempfile.TemporaryDirectory() as out:
+            target = openai_package.build(PLUGIN, Path(out))
+            with zipfile.ZipFile(target) as archive:
+                names = archive.namelist()
+                manifest = json.loads(archive.read(openai_package.MANIFEST))
+        self.assertEqual([name for name in names if name.startswith("hooks/")], [])
+        self.assertNotIn("hooks", manifest)
+        self.assertIn("skills/start/SKILL.md", names)
+        self.assertIn(manifest["interface"]["logo"].removeprefix("./"), names)
 
 
 if __name__ == "__main__":

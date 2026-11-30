@@ -94,6 +94,7 @@ coding agent instead. After an edit under `relai/`, the project's checkers run a
 to the agent. To turn them off, decline to trust them in Codex, or disable the plugin
 (`claude plugin disable relai@agent-eval-loop`); Claude Code's `disableAllHooks` setting also works
 but turns off every hook. The guarantees they surface still hold through the checkers.
+Installs from OpenAI's plugin directory have no hooks, because the directory does not accept them.
 
 ## Uninstalling
 

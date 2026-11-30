@@ -58,3 +58,12 @@ for user updates and the [project-copy policy](skills/start/template/docs/upgrad
 The workflow publishes immediately with generated change notes and the supplied project-copy notes.
 To add a release introduction, edit the published release on GitHub, prepend the introduction, and
 retain the source commit, project-copy information, and generated changes.
+
+## Submit to OpenAI's plugin directory
+
+OpenAI's directory rejects packages with lifecycle hooks. From a released `main`, run
+`python3 scripts/openai_package.py`. It checks the Codex listing fields against OpenAI's limits
+and writes `dist/relai-openai-X.Y.Z.zip`: the tracked plugin files without `hooks/` and without
+the Codex manifest's `hooks` entry. Upload that ZIP on the
+[OpenAI Platform Plugins page](https://platform.openai.com/plugins), following OpenAI's
+[submission guide](https://developers.openai.com/plugins/deploy/submission).
