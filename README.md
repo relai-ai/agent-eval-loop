@@ -90,8 +90,12 @@ branch with the setup it kept and a before-and-after comparison (illustrative va
 
 The branch also lists the changes RELAI tried and rejected.
 
-Read the [paper on evaluating and improving coding agents beyond test passing](docs/papers/coding-agent-evals.pdf)
-for the methodology and experimental results.
+> [!NOTE]
+> **MergeReady-Bench: Evaluating and Improving Coding Agents Beyond Test Passing**<br>
+> Priyatham Kattakinda, Wenxiao Wang, Soheil Feizi
+>
+> Our methodology and results for evaluating coding agents and improving their setups.<br>
+> [Read the paper (PDF)](docs/papers/coding-agent-evals.pdf)
 
 <details>
 <summary>Full walkthrough: build evals, evaluate and improve</summary>
