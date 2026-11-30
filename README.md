@@ -90,12 +90,12 @@ branch with the setup it kept and a before-and-after comparison (illustrative va
 
 The branch also lists the changes RELAI tried and rejected.
 
+For the evaluation methodology and results from six coding agents, see the paper below.
+
 ---
 
 **MergeReady-Bench: Evaluating and Improving Coding Agents Beyond Test Passing** [[paper]](docs/papers/coding-agent-evals.pdf)<br>
 *Priyatham Kattakinda, Wenxiao Wang, Soheil Feizi*
-
-Our methodology and results for evaluating coding agents and improving their setups.
 
 ---
 
