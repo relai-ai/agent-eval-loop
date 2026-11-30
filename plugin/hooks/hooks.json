@@ -7,7 +7,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/relai_hook.py\" guard-frozen",
+            "command": "python3",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/relai_hook.py", "guard-frozen"],
             "timeout": 10
           }
         ]
@@ -19,7 +20,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/relai_hook.py\" check-edit",
+            "command": "python3",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/relai_hook.py", "check-edit"],
             "timeout": 120
           }
         ]
