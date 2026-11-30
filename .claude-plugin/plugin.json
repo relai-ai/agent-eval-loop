@@ -6,7 +6,7 @@
   "author": {
     "name": "RELAI"
   },
-  "icon": "./assets/icon.svg",
+  "icon": "./assets/icon.png",
   "skills": "./skills/",
   "keywords": [
     "agent-evaluation",
