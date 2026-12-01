@@ -43,6 +43,35 @@ class CiRunnerTest(unittest.TestCase):
         self.assertIn("do not establish integration coverage", summary)
         self.assertIn("skipped", output)
 
+    def test_skip_only_suite_passes_and_reports_skips(self):
+        class Fixture(unittest.TestCase):
+            @unittest.skip("needs a running container engine")
+            def test_skip(self):
+                self.fail("skipped test must not execute")
+
+        status, summary, output = self.run_fixture(Fixture)
+        self.assertEqual(status, 0)
+        self.assertIn("**Passed**", summary)
+        self.assertIn("| Tests run (including skips) | 1 |", summary)
+        self.assertIn("| Skipped | 1 |", summary)
+        self.assertIn("test_skip", summary)
+        self.assertIn("needs a running container engine", summary)
+        self.assertIn("do not establish integration coverage", summary)
+        self.assertIn("skipped=1", output)
+
+    def test_unexpected_success_fails_the_run_and_is_reported(self):
+        class Fixture(unittest.TestCase):
+            @unittest.expectedFailure
+            def test_unexpected_success(self):
+                self.assertEqual(1, 1)
+
+        status, summary, output = self.run_fixture(Fixture)
+        self.assertEqual(status, 1)
+        self.assertIn("**Failed**", summary)
+        self.assertIn("| Unexpected successes | 1 |", summary)
+        self.assertIn("test_unexpected_success", output)
+        self.assertIn("unexpected success", output)
+
     def test_failures_and_import_errors_fail_the_run_and_still_write_a_summary(self):
         class Fixture(unittest.TestCase):
             def test_fail(self):
