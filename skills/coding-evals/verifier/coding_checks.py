@@ -54,7 +54,7 @@ import os
 import signal
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 - required for git plumbing and running the task's own trusted build/test commands
 import tempfile
 import traceback
 from pathlib import Path
