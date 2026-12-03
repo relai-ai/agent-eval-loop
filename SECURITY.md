@@ -23,8 +23,8 @@ Projects may copy checkers, example scripts, and verifiers out of the plugin. Up
 plugin alone does not patch those copies. When applying a fix, review local modifications
 and revalidate the affected guarantees. Updating a verifier inside a frozen task changes
 measurement identity and requires the controlled repair process described in the
-[project contract](skills/start/template/README.md).
-Follow the [project-copy upgrade policy](skills/start/template/docs/upgrades.md) when applying
+[project contract](plugin/skills/start/template/README.md).
+Follow the [project-copy upgrade policy](plugin/skills/start/template/docs/upgrades.md) when applying
 fixes to those files; see the [installation guide](docs/installation.md#updating) for installed plugin updates.
 
 ## Security boundaries

@@ -299,6 +299,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and our [code of conduct](CODE_OF_CONDUCT
 vulnerabilities privately through [SECURITY.md](SECURITY.md), and ask questions in
 [Discussions](https://github.com/relai-ai/agent-eval-loop/discussions).
 
+RELAI is licensed under [Apache 2.0](LICENSE); [TERMS.md](TERMS.md) states the terms of its distribution, and
+[PRIVACY.md](PRIVACY.md) its privacy policy.
+
 If RELAI helps your team, a star helps other teams find it.
 
 <p align="center">Made with ❤️ by <a href="https://relai.ai">RELAI</a></p>

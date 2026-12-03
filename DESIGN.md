@@ -13,16 +13,20 @@ must stay true, and asks the user wherever a choice is theirs.
 
 ## Where things live
 
+Coding agents install the `plugin/` folder. The marketplace files, documentation, tests, release
+scripts and CI stay at the repository root, so plugin directories that read only the plugin
+folder, such as Anthropic's, do not scan them.
+
 | Home | Holds |
 | --- | --- |
-| `skills/start/template/README.md` (installed as `relai/README.md`) | Shared guarantees and terms, managed layout and checker contracts. Read relevant parts; use the bundled copy when project state is absent |
-| `skills/start/template/docs/` | File formats, Harbor and hosted runners, the native trial layout, the board. Read only when the work touches them |
-| `skills/start/template/bin/` | The shared checkers, copied into `relai/bin/` and used as they are |
-| `skills/<skill>/SKILL.md` | Each skill's routing, prerequisites, completion criteria and essential constraints |
-| `skills/<skill>/references/` | Suggested methods and review briefs, linked relative to their caller and loaded only when needed |
-| `examples/` | Example scripts, copied into a project only when an integration chooses one |
-| `hooks/` | Optional hooks for plugin hosts that support them: `hooks.json` (Claude Code) and `codex-hooks.json` (Codex, named in its manifest). Before an edit to a frozen test, Claude Code asks the user; Codex hooks cannot ask, so there the agent is warned. After an edit, the project's own `relai/bin/` checkers run on the edited test or wiki page. The hooks hold no rule of their own, do nothing outside a RELAI project and fail open |
-| `skills/coding-evals/verifier/` | The coding-task verifier (`coding_checks.py`, `test.sh`), copied into each task's `tests/`; used as it is by default, adapted only when its guarantees are kept and its tests pass |
+| `plugin/skills/start/template/README.md` (installed as `relai/README.md`) | Shared guarantees and terms, managed layout and checker contracts. Read relevant parts; use the bundled copy when project state is absent |
+| `plugin/skills/start/template/docs/` | File formats, Harbor and hosted runners, the native trial layout, the board. Read only when the work touches them |
+| `plugin/skills/start/template/bin/` | The shared checkers, copied into `relai/bin/` and used as they are |
+| `plugin/skills/<skill>/SKILL.md` | Each skill's routing, prerequisites, completion criteria and essential constraints |
+| `plugin/skills/<skill>/references/` | Suggested methods and review briefs, linked relative to their caller and loaded only when needed |
+| `plugin/examples/` | Example scripts, copied into a project only when an integration chooses one |
+| `plugin/hooks/` | Optional hooks for plugin hosts that support them: `hooks.json` (Claude Code) and `codex-hooks.json` (Codex, named in its manifest). Before an edit to a frozen test, Claude Code asks the user; Codex hooks cannot ask, so there the agent is warned. After an edit, the project's own `relai/bin/` checkers run on the edited test or wiki page. The hooks hold no rule of their own, do nothing outside a RELAI project and fail open |
+| `plugin/skills/coding-evals/verifier/` | The coding-task verifier (`coding_checks.py`, `test.sh`), copied into each task's `tests/`; used as it is by default, adapted only when its guarantees are kept and its tests pass |
 
 Contracts the user's repository depends on live in the template, so `relai/` stays usable
 without the plugin. Methods for the coding agent live in the skills.
@@ -30,7 +34,7 @@ without the plugin. Methods for the coding agent live in the skills.
 `main` is the update branch. [RELEASING.md](RELEASING.md) defines the release process; the
 [installation guide](docs/installation.md#updating) covers updates.
 Project-owned copies have independent provenance and follow the template's
-[upgrade policy](skills/start/template/docs/upgrades.md), preserving adaptations and measurement identity.
+[upgrade policy](plugin/skills/start/template/docs/upgrades.md), preserving adaptations and measurement identity.
 
 ## Skills
 

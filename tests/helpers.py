@@ -12,7 +12,8 @@ import textwrap
 from pathlib import Path
 from unittest.mock import patch
 
-PLUGIN = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parent.parent
+PLUGIN = REPO / "plugin"
 TEMPLATE = PLUGIN / "skills" / "start" / "template"
 EXAMPLES = PLUGIN / "examples"
 

@@ -35,7 +35,7 @@ npx skills add relai-ai/agent-eval-loop --skill '*'
 Choose your coding agent when prompted. This installs into the current project; add `-g` for
 all projects. Install all seven skills together so their cross-references stay available.
 This method includes templates and checkers; for the optional scripts in
-[`examples/`](../examples/) and optional [hooks](../hooks/), use a native plugin install or a full clone.
+[`examples/`](../plugin/examples/) and optional [hooks](../plugin/hooks/), use a native plugin install or a full clone.
 
 **Antigravity:**
 
@@ -46,7 +46,7 @@ agy plugin install https://github.com/relai-ai/agent-eval-loop.git
 **Gemini CLI:**
 
 ```bash
-gemini skills install https://github.com/relai-ai/agent-eval-loop.git --path skills
+gemini skills install https://github.com/relai-ai/agent-eval-loop.git --path plugin/skills
 ```
 
 Add `--scope workspace` for the current project only.
@@ -57,7 +57,7 @@ directory. For agents that read `.agents/skills/`, run from your project:
 ```bash
 git clone https://github.com/relai-ai/agent-eval-loop.git ~/agent-eval-loop
 mkdir -p .agents/skills
-cp -R ~/agent-eval-loop/skills/* .agents/skills/
+cp -R ~/agent-eval-loop/plugin/skills/* .agents/skills/
 ```
 
 Other project directories: `.cursor/skills/` (Cursor), `.windsurf/skills/` (Windsurf),
@@ -83,7 +83,7 @@ Claude Code 2.1.284 and Codex CLI 0.160.0 on 2026-11-11. Internal installs need 
 access. `main` can contain unreleased changes; pin a tag where supported for a fixed release.
 
 Plugin updates do not replace existing project files in `relai/` or frozen tasks. Use the
-[project-copy policy](../skills/start/template/docs/upgrades.md) to preserve adaptations and evidence.
+[project-copy policy](../plugin/skills/start/template/docs/upgrades.md) to preserve adaptations and evidence.
 
 ## Hooks
 
@@ -94,6 +94,7 @@ coding agent instead. After an edit under `relai/`, the project's checkers run a
 to the agent. To turn them off, decline to trust them in Codex, or disable the plugin
 (`claude plugin disable relai@agent-eval-loop`); Claude Code's `disableAllHooks` setting also works
 but turns off every hook. The guarantees they surface still hold through the checkers.
+Installs from OpenAI's plugin directory have no hooks, because the directory does not accept them.
 
 ## Uninstalling
 
@@ -121,7 +122,7 @@ commands.
 - **Native execution:** the project or benchmark runner's own prerequisites; unused Harbor or container tools are not required.
 - **Model access** for the agent, simulated users and judges, through your project's credential mechanism or `relai/.env`.
 
-The generated `relai/README.md` lists the prerequisites for each runner (see the [bundled contract](../skills/start/template/README.md)).
+The generated `relai/README.md` lists the prerequisites for each runner (see the [bundled contract](../plugin/skills/start/template/README.md)).
 
 ## Troubleshooting
 

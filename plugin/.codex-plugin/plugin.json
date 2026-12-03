@@ -11,9 +11,16 @@
   "hooks": "./hooks/codex-hooks.json",
   "interface": {
     "displayName": "RELAI",
-    "shortDescription": "Eval-driven improvement for AI agents.",
+    "shortDescription": "Eval-driven agent improvement",
     "longDescription": "RELAI turns your agent's code and traces into requirements, risks and evaluations, then measures changes against the behavior, cost or latency goal you agree. Seven skills: start, discover, trace-review (a trace review app you own, with saved feedback), eval, improve, loop, and coding-evals (evaluations for the coding agent your team uses, built from its sessions, pull requests and git history). Runs on Harbor or your own runner. Needs Python 3.11+; running evals needs a container engine or your own runner, and model access.",
     "developerName": "RELAI",
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/icon.svg",
+    "brandColor": "#5B7FFF",
+    "websiteURL": "https://relai.ai",
+    "supportURL": "https://relai.ai/contact",
+    "privacyPolicyURL": "https://github.com/relai-ai/agent-eval-loop/blob/main/PRIVACY.md",
+    "termsOfServiceURL": "https://github.com/relai-ai/agent-eval-loop/blob/main/TERMS.md",
     "category": "Productivity",
     "capabilities": [
       "Improvement loop",

@@ -11,7 +11,7 @@ Before each commit, review your own diff:
 1. **Against the principles.** Re-read each added or changed line against DESIGN_PRINCIPLES.md,
    in particular choosing measurement effort for the decision, giving each rule one
    authoritative home, and keeping guidance lean. Remove or rewrite what does not hold up.
-2. **Against existing rules.** Search `skills/start/template/README.md`, the skills and their
+2. **Against existing rules.** Search `plugin/skills/start/template/README.md`, the skills and their
    references for a rule on the same topic. Change that rule or link to it; never add a second
    version that could disagree with it.
 3. **Against the writing rules** in *Write in clear, plain language* below.
@@ -62,7 +62,7 @@ visible. Keep full use-case walkthroughs in collapsed README sections beneath th
 requests, without duplicating their content in the guides. Put specialized workflows,
 alternative setup methods and review procedures in top-level `docs/` guides, with descriptive
 links from the relevant README section. Preserve linked anchors
-when moving content. Project contracts remain authoritative in `skills/start/template/`; link
+when moving content. Project contracts remain authoritative in `plugin/skills/start/template/`; link
 to them rather than maintaining competing rules in the guides.
 
 ## Stay portable across users' setups
@@ -84,5 +84,5 @@ shipped code must not assume one of them (principles 11 and 12).
 - **No fixed architecture.** Do not pin a CPU architecture or `--platform`. The machine that
   runs a test, local or cloud, decides it.
 - **Version-specific notes say which release they were checked against.** When a note
-  describes a tool's behavior, such as `skills/eval/references/harbor-notes.md`, name the
+  describes a tool's behavior, such as `plugin/skills/eval/references/harbor-notes.md`, name the
   release it was observed in, and re-check it before relying on it with a newer release.

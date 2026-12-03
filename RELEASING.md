@@ -52,8 +52,22 @@ gh release create vX.Y.Z --verify-tag --generate-notes --notes-file migration-no
 
 Substitute the actual version; add `--prerelease` only for an early-access release. Correct published
 defects with a higher version containing a fix or revert; never move published tags. See the [installation guide](docs/installation.md#updating)
-for user updates and the [project-copy policy](skills/start/template/docs/upgrades.md) for migrations.
+for user updates and the [project-copy policy](plugin/skills/start/template/docs/upgrades.md) for migrations.
 
 The workflow publishes immediately with generated change notes and the supplied project-copy notes.
 To add a release introduction, edit the published release on GitHub, prepend the introduction, and
 retain the source commit, project-copy information, and generated changes.
+
+## Submit to plugin directories
+
+OpenAI's directory rejects packages with lifecycle hooks. From a released `main`, run
+`python3 scripts/openai_package.py`. It checks the Codex listing fields against OpenAI's limits
+and writes `dist/relai-openai-X.Y.Z.zip`: the tracked plugin files without `hooks/` and without
+the Codex manifest's `hooks` entry. Upload that ZIP on the
+[OpenAI Platform Plugins page](https://platform.openai.com/plugins), following OpenAI's
+[submission guide](https://developers.openai.com/plugins/deploy/submission).
+
+Plugin directories, including Anthropic's, take their terms of service and privacy policy URLs
+from `main`: `https://github.com/relai-ai/agent-eval-loop/blob/main/TERMS.md` for
+[`TERMS.md`](TERMS.md) and `https://github.com/relai-ai/agent-eval-loop/blob/main/PRIVACY.md` for
+[`PRIVACY.md`](PRIVACY.md).

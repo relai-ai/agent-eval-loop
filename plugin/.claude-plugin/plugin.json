@@ -6,6 +6,7 @@
   "author": {
     "name": "RELAI"
   },
+  "icon": "./.claude-plugin/icon.png",
   "skills": "./skills/",
   "keywords": [
     "agent-evaluation",

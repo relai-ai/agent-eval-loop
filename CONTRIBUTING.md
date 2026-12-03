@@ -72,11 +72,11 @@ Before changing the plugin, read [AGENTS.md](AGENTS.md),
 
 | Location | Purpose |
 | --- | --- |
-| `skills/*/SKILL.md` | Skill entrypoints, routing, and essential constraints |
-| `skills/*/references/` | Methods and review guidance loaded when needed |
-| `skills/start/template/` | Project-owned contracts, documentation, and shared checkers |
-| `skills/coding-evals/verifier/` | Verifier copied into coding tasks |
-| `examples/` | Optional integration scripts a project can adopt or replace |
+| `plugin/skills/*/SKILL.md` | Skill entrypoints, routing, and essential constraints |
+| `plugin/skills/*/references/` | Methods and review guidance loaded when needed |
+| `plugin/skills/start/template/` | Project-owned contracts, documentation, and shared checkers |
+| `plugin/skills/coding-evals/verifier/` | Verifier copied into coding tasks |
+| `plugin/examples/` | Optional integration scripts a project can adopt or replace |
 | `tests/` | Checker, verifier, runner, example, and plugin consistency tests |
 
 Keep guidance portable across coding agents, project languages, container engines, and CPU

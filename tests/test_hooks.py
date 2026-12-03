@@ -210,7 +210,8 @@ class CodexTest(HookBase):
 class HookRegistrationTest(unittest.TestCase):
     def commands(self, name: str) -> list[str]:
         config = json.loads((PLUGIN / "hooks" / name).read_text())
-        return [h["command"] for groups in config["hooks"].values() for group in groups for h in group["hooks"]]
+        return [" ".join([h["command"], *h.get("args", [])])
+                for groups in config["hooks"].values() for group in groups for h in group["hooks"]]
 
     def test_claude_hooks_run_the_hook_script(self):
         commands = self.commands("hooks.json")
