@@ -94,8 +94,11 @@ For the evaluation methodology and results from six coding agents, see the paper
 
 ========================================================================
 
-**MergeReady-Bench: Evaluating and Improving Coding Agents Beyond Test Passing** [[paper]](https://arxiv.org/abs/2612.02506)<br>
+**MergeReady-Bench: Evaluating and Improving Coding Agents Beyond Test Passing**<br>
 *Priyatham Kattakinda, Wenxiao Wang, Soheil Feizi*
+
+Paper: [https://arxiv.org/abs/2612.02506](https://arxiv.org/abs/2612.02506)<br>
+Dataset: [https://huggingface.co/datasets/relai-ai/mergeready-bench](https://huggingface.co/datasets/relai-ai/mergeready-bench)
 
 ========================================================================
 
@@ -273,8 +276,8 @@ RELAI adds no destination of its own for your data and collects no telemetry or 
 
 ## Citation
 
-If you use MergeReady-Bench (which is built with the agent-eval-loop plugin) or build on its
-methodology, please cite:
+If you use [MergeReady-Bench](https://huggingface.co/datasets/relai-ai/mergeready-bench)
+(which is built with the agent-eval-loop plugin) or build on its methodology, please cite:
 
 <details>
 <summary>BibTeX citation</summary>
