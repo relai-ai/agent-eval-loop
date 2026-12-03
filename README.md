@@ -273,7 +273,8 @@ RELAI adds no destination of its own for your data and collects no telemetry or 
 
 ## Citation
 
-If you use MergeReady-Bench or build on the paper's methodology, please cite:
+If you use MergeReady-Bench (which is built with the agent-eval-loop plugin) or build on its
+methodology, please cite:
 
 <details>
 <summary>BibTeX citation</summary>
