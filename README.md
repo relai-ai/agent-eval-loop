@@ -20,7 +20,7 @@
   <a href="#skills">Skills</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="#documentation">Docs</a> ·
-  <a href="docs/papers/coding-agent-evals.pdf">Paper</a> ·
+  <a href="https://arxiv.org/abs/2612.02506">Paper</a> ·
   <a href="DESIGN.md">Design</a>
 </p>
 
@@ -94,7 +94,7 @@ For the evaluation methodology and results from six coding agents, see the paper
 
 ========================================================================
 
-**MergeReady-Bench: Evaluating and Improving Coding Agents Beyond Test Passing** [[paper]](docs/papers/coding-agent-evals.pdf)<br>
+**MergeReady-Bench: Evaluating and Improving Coding Agents Beyond Test Passing** [[paper]](https://arxiv.org/abs/2612.02506)<br>
 *Priyatham Kattakinda, Wenxiao Wang, Soheil Feizi*
 
 ========================================================================
@@ -270,6 +270,27 @@ RELAI adds no destination of its own for your data and collects no telemetry or 
 - [Understand evaluation and review](docs/evaluation-and-review.md)
 - [Install, update and troubleshoot](docs/installation.md)
 - [Architecture and rationale](DESIGN.md)
+
+## Citation
+
+If you use MergeReady-Bench or build on the paper's methodology, please cite:
+
+<details>
+<summary>BibTeX citation</summary>
+
+```bibtex
+@misc{kattakinda2026mergereadybench,
+  title={MergeReady-Bench: Evaluating and Improving Coding Agents Beyond Test Passing},
+  author={Priyatham Kattakinda and Wenxiao Wang and Soheil Feizi},
+  year={2026},
+  eprint={2612.02506},
+  archivePrefix={arXiv},
+  primaryClass={cs.SE},
+  url={https://arxiv.org/abs/2612.02506}
+}
+```
+
+</details>
 
 ## Contributing
 
