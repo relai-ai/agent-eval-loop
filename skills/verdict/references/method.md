@@ -15,8 +15,12 @@ the leader's advantage varies from task to task around a typical advantage. The 
 Repeated attempts on one task count for less than new tasks, because the model separates
 variation between tasks from variation between attempts. The priors are weakly informative and
 fixed in the script, so the same runs always give the same numbers. Every confidence and interval
-in a verdict comes from the user's own runs; the numbers in the tables below only describe what
-each choice can support before running.
+in a verdict comes from the user's own runs. The gap and within-margin are read at the options'
+pooled rate, so when both options pass or fail almost every attempt, the gap in points is small
+even if the options differ in how often they get there.
+
+When the options differ by only a few points, even many tasks may leave the answer too close to
+call; that is a result, not a failure of the run.
 
 ## Measurement effort to offer
 
@@ -25,23 +29,22 @@ estimated cost per trial), recommending one for the decision and budget:
 
 | Choice | Tasks | What it can support |
 | --- | --- | --- |
-| Quick look | 3 to 5 | Cost and time; a quality difference only when it is large (about 15 points or more). Usually "too close to call". No "as good as" claim |
-| Standard | about 10 | Quality differences of about 10 points or more |
-| Thorough | 15 to 20 | Differences of 5 to 10 points, and "as good as" claims |
+| Quick look | 3 to 5 | Cost and time; a quality call only when one option is far ahead, and often only "leaning". Usually "too close to call". No "as good as" claim |
+| Standard | about 10 | Quality calls when the gap is large; moderate gaps often end as "leaning" |
+| Thorough | 15 to 20 | Moderate gaps, and "as good as" claims when the options really are close |
 
-Three attempts per task is the default; more tasks narrow the answer faster than more attempts.
+Three attempts per task is the default. More tasks narrow the answer faster than more attempts,
+because results usually vary more between tasks than between attempts on one task.
 
-For an inconclusive result, offer:
+For a result that is not a clear call (rule `leaning` or `too close`), offer:
 
-1. **Report it** with what limited it and what more evidence could show (the default).
-2. **An extension agreed now**, used only if the first result is not a clear call (rule `leaning`
-   or `too close`): a named number of extra tasks (for example 5 at a time, up to a total) and
-   its cost cap. Extending after seeing results makes a wrong call slightly more likely, so the
-   report says the tasks were extended and when.
+1. **Report it** with what limited it, and recommend building more tasks with the coding-evals
+   skill as the next step when more tasks could settle it (the default).
+2. **Extra attempts agreed now**: a number of extra attempts per task for every option on the
+   same frozen tasks, and its cost cap, run only if the first result is not a clear call. They
+   help most when attempts on the same task often disagree. Running them after seeing results
+   makes a wrong call slightly more likely, so the report says so (`--extended`).
 3. **Pause and ask** with the result in hand.
-
-An extension adds the same new tasks for every option, built and frozen like the first ones,
-with the same attempts.
 
 ## Decision settings
 
@@ -56,6 +59,8 @@ Each setting is a `verdict.py` option, recorded in `decisions.md` before the run
 | `--bar` | 0.95 | Confidence for a clear call. Lower bars give more calls and more wrong ones |
 | `--lean` | 0.80 | Confidence for "leaning", for guardrail notices and for a cheaper option being within the margin |
 | `--min-tasks-within` | 10 | Fewest compared tasks for an "as good as" claim |
+| `--warn-below-tasks` | 3 | A call on fewer compared tasks carries a warning; it is still made |
+| `--extended` | off | Records that agreed extra attempts were run after the first result |
 
 The script applies the rule in its docstring and records its name in `verdict.json`
 (`decision.rule`); the coding agent does not overrule it. When the user's priorities do not fit
@@ -74,7 +79,7 @@ conversation can follow:
   priorities.
 - What limits the result: the number of tasks, how they were selected, tasks or attempts left
   out and why, the judge that scored merge-ready, codebase fit and trustworthy, instruction
-  files that favor some agents, and possible contamination.
+  files that favor some agents, and possible contamination when a source repository is public.
 - What would change it: for example "about 10 more tasks would show whether the 8-point gap
   holds".
 

@@ -44,7 +44,7 @@ max_score = 1.0
 
 def settings(**overrides) -> argparse.Namespace:
     values = {"decide_on": "merge-ready", "guardrail": [], "prefer_cheaper": False, "margin": 0.10, "bar": 0.95,
-              "lean": 0.80, "min_tasks_within": 10}
+              "lean": 0.80, "min_tasks_within": 10, "warn_below_tasks": 3}
     values.update(overrides)
     return argparse.Namespace(**values)
 
@@ -112,7 +112,7 @@ class DecisionRuleTest(unittest.TestCase):
         result = self.decide(settings(decide_on=None), compared(("B", 0.99, 0.01)), {"A": 1.0, "B": 0.2})
         self.assertEqual(result["rule"], "tradeoff")
         self.assertIsNone(result["choice"])
-        self.assertIn("merge-ready: A ahead (99% confident against B)", result["headline"])
+        self.assertIn("merge-ready: A ahead of B (99% confident)", result["headline"])
         self.assertIn("lowest cost per attempt: B", result["headline"])
 
     def test_trade_off_names_no_leader_without_confidence(self):
@@ -149,6 +149,23 @@ class DecisionRuleTest(unittest.TestCase):
         self.assertEqual(self.decide(settings(), compared(("B", 0.97, 0.0), ("C", 0.99, 0.0)), {})["rule"], "clear")
         self.assertEqual(self.decide(settings(), compared(("B", 0.85, 0.1), ("C", 0.99, 0.0)), {})["rule"], "leaning")
         self.assertEqual(self.decide(settings(), compared(("B", 0.60, 0.5)), {})["rule"], "too close")
+
+    def test_a_call_on_few_tasks_is_made_with_a_warning(self):
+        result = self.decide(settings(), compared(("B", 0.96, 0.0), tasks=1), {})
+        self.assertEqual(result["rule"], "clear")
+        self.assertIn("This rests on 1 compared task", result["notes"][0])
+        self.assertEqual(self.decide(settings(), compared(("B", 0.96, 0.0), tasks=3), {})["notes"], [])
+
+    def test_options_clearly_behind_are_named_when_others_are_close(self):
+        comparison = compared(("C", 0.5, 0.9), ("B", 0.99, 0.0))
+        comparison["merge-ready"]["pairs"].sort(key=lambda p: p["confidence"])
+        close = self.decide(settings(), comparison, {})
+        self.assertEqual(close["rule"], "too close")
+        self.assertIn("no difference detected between A and C", close["headline"])
+        self.assertIn("A ahead of B (99% confident)", close["headline"])
+        trade = self.decide(settings(decide_on=None), comparison, {"A": 1.0, "B": 1.0, "C": 1.0})
+        self.assertIn("merge-ready: A ahead of B (99% confident); no difference detected between A and C",
+                      trade["headline"])
 
     def test_guardrails_are_notices(self):
         flags = verdict.guardrail_flags(["merge-ready", "merge-ready"],
@@ -216,6 +233,17 @@ class VerdictRunTest(unittest.TestCase):
                                           "--decide-on", "merge-ready", "--out", str(out)).returncode, 0)
         self.assertEqual((out / "verdict.json").read_text(), first)
 
+    def test_an_agreed_extension_of_attempts_is_recorded(self):
+        first = self.option("first", True, 0.5)
+        second = self.option("second", False, 0.1)
+        out = self.repo.root / "verdict"
+        result = self.run_verdict("--option", f"A|x={first}", "--option", f"B={second}", "--extended", "--out", str(out))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads((out / "verdict.json").read_text())
+        self.assertTrue(report["settings"]["extended"])
+        self.assertTrue(report["notices"][0].startswith("Attempts were added to every option"))
+        self.assertIn("| A\\|x |", (out / "verdict.md").read_text())
+
     def test_tasks_not_run_by_every_option_are_left_out_and_named(self):
         full = self.option("full", True, 0.5)
         partial = self.option("partial", True, 0.5, tasks=self.tasks[:2])
@@ -238,9 +266,14 @@ class VerdictRunTest(unittest.TestCase):
         job = self.option("only", True, 0.5)
         out = str(self.repo.root / "v")
         self.assertEqual(self.run_verdict("--option", f"A={job}", "--out", out).returncode, 2)
-        result = self.run_verdict("--option", f"A={job}", "--option", f"B={job}", "--margin", "10", "--out", out)
+        other = self.option("other", True, 0.5)
+        result = self.run_verdict("--option", f"A={job}", "--option", f"B={other}", "--margin", "10", "--out", out)
         self.assertEqual(result.returncode, 2)
         self.assertIn("a 10-point margin is 0.10", result.stderr)
+        result = self.run_verdict("--option", f"A={job}", "--option", f"B={other}", "--bar", "0.7", "--out", out)
+        self.assertIn("--bar 0.7 is below --lean 0.8", result.stderr)
+        result = self.run_verdict("--option", f"A={job}", "--option", f"B={job}", "--out", out)
+        self.assertIn("the same run directory", result.stderr)
 
 
 if __name__ == "__main__":

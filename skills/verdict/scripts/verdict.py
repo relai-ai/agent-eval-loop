@@ -4,8 +4,8 @@
 Usage:
   python3 relai/bin/verdict.py --option NAME=RUN_DIR[,RUN_DIR...] --option NAME=RUN_DIR [...]
       [--decide-on METRIC] [--guardrail METRIC ...] [--prefer-cheaper]
-      [--margin 0.10] [--bar 0.95] [--lean 0.80] [--min-tasks-within 10]
-      --out DIR [--title TEXT] [--png] [--relai-dir DIR]
+      [--margin 0.10] [--bar 0.95] [--lean 0.80] [--min-tasks-within 10] [--warn-below-tasks 3]
+      [--extended] --out DIR [--title TEXT] [--png] [--relai-dir DIR]
 
 Copy this file into relai/bin/, beside summarize.py: it reads every run with summarize.py, so
 attempts are classified and scored exactly as summarize.py reports them.
@@ -28,12 +28,14 @@ name is recorded as decision.rule:
      of being within --margin of the leader reaches --lean;
   2. "clear": the leader, when its confidence against every other compared option reaches --bar;
   3. "leaning": when its lowest confidence against another option reaches --lean;
-  4. "too close": otherwise;
+  4. "too close": otherwise, naming any option the leader is ahead of with --lean confidence;
   "no evidence" when no option could be compared on that metric.
-Without --decide-on the rule is "tradeoff": the headline names, per metric, the leader when its
-confidence reaches --lean and otherwise "no difference detected", and the cheapest option. A
---guardrail metric on which an option trails the leader with --lean confidence is reported as a
-notice for that option; it does not change the rule.
+Without --decide-on the rule is "tradeoff": the headline names, per metric, the options the leader
+is ahead of with --lean confidence and those with no difference detected, and the cheapest option.
+A --guardrail metric on which an option trails the leader with --lean confidence is reported as a
+notice for that option; it does not change the rule. A call that rests on fewer than
+--warn-below-tasks compared tasks carries a warning; it is still made. --extended records that
+attempts were added to every option after the first result, as agreed before the runs.
 
 Writes verdict.json, verdict.md and card.svg to --out (card.png too with --png when rsvg-convert
 is installed). The same input always gives the same output. Exits 2 on invalid settings and when
@@ -274,17 +276,40 @@ def task_scope(pairs: list[dict], attempts: str) -> str:
     return f"on {tasks}, {attempts} attempts each"
 
 
+def split_pairs(pairs: list[dict], lean: float) -> tuple[list[dict], list[dict]]:
+    """The pairs whose leader is ahead with lean confidence, and the rest."""
+    return [p for p in pairs if p["confidence"] >= lean], [p for p in pairs if p["confidence"] < lean]
+
+
+def ahead_text(top: str, ahead: list[dict]) -> str:
+    lowest = min(ahead, key=lambda p: p["confidence"])
+    others = ", ".join(p["other"] for p in ahead)
+    sure = percent(lowest["confidence"]) + (" confident" if len(ahead) == 1 else " confident or more")
+    return f"{top} ahead of {others} ({sure})"
+
+
+def few_tasks_note(pairs: list[dict], limit: int) -> list[str]:
+    fewest = min(p["tasks"] for p in pairs)
+    if fewest >= limit:
+        return []
+    return [f"This rests on {plural(fewest, 'compared task')}: with so few tasks the confidence mostly reflects "
+            "repeated attempts on the same work and may not hold on the repository's other work."]
+
+
 def tradeoff(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dict:
-    parts = []
+    parts, used = [], []
     for m, entry in compared.items():
         if not entry["pairs"]:
             continue
-        weakest = entry["pairs"][0]
-        if weakest["confidence"] >= args.lean:
-            parts.append(f"{LABELS[m].lower()}: {entry['leader']} ahead ({percent(weakest['confidence'])} confident "
-                         f"against {weakest['other']})")
-        else:
-            parts.append(f"{LABELS[m].lower()}: no difference detected")
+        used += entry["pairs"]
+        ahead, close = split_pairs(entry["pairs"], args.lean)
+        text = []
+        if ahead:
+            text.append(ahead_text(entry["leader"], ahead))
+        if close:
+            text.append(f"no difference detected between {entry['leader']} and "
+                        + ", ".join(p["other"] for p in close))
+        parts.append(f"{LABELS[m].lower()}: " + "; ".join(text))
     if all(cost_complete(r) for r in rows.values()):
         lowest = min(r["cost_per_attempt"] for r in rows.values())
         cheapest = sorted(n for n, r in rows.items() if r["cost_per_attempt"] == lowest)
@@ -292,7 +317,7 @@ def tradeoff(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dic
                      "cost per attempt: no difference")
     else:
         parts.append("cost not recorded for every attempt")
-    return {"rule": "tradeoff", "choice": None, "notes": [],
+    return {"rule": "tradeoff", "choice": None, "notes": few_tasks_note(used, args.warn_below_tasks) if used else [],
             "headline": f"Trade-off on {plural(tasks, 'task')}, {attempts} attempts each (no decision metric set): "
                         + "; ".join(parts) + "."}
 
@@ -334,16 +359,20 @@ def decide(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dict:
     weakest = pairs[0]
     others = "every other option" if not entry["unmeasured"] else "every other option compared"
     if all(p["confidence"] >= args.bar for p in pairs):
-        return {"rule": "clear", "choice": top, "notes": notes,
+        return {"rule": "clear", "choice": top, "notes": notes + few_tasks_note(pairs, args.warn_below_tasks),
                 "headline": f"Use {top}: higher {name} than {others} ({percent(weakest['confidence'])} "
                             f"confident), {scope}."}
     if weakest["confidence"] >= args.lean:
-        return {"rule": "leaning", "choice": top, "notes": notes,
+        return {"rule": "leaning", "choice": top, "notes": notes + few_tasks_note(pairs, args.warn_below_tasks),
                 "headline": f"Leaning {top} on {name} ({percent(weakest['confidence'])} confident against "
-                            f"{weakest['other']}), {scope}. More tasks would settle it."}
+                            f"{weakest['other']}), {scope}."}
+    ahead, close = split_pairs(pairs, args.lean)
+    beyond = f" {ahead_text(top, ahead)}." if ahead else ""
     return {"rule": "too close", "choice": None, "notes": notes,
             "headline": f"Too close to call on {name} {scope}: no difference detected between {top} and "
-                        f"{weakest['other']} ({percent(weakest['confidence'])} confident {top} is ahead)."}
+                        + ", ".join(p["other"] for p in close)
+                        + f" ({percent(weakest['confidence'])} confident {top} is ahead of {weakest['other']})."
+                        + beyond}
 
 
 def guardrail_flags(guardrails: list[str], compared: dict, lean: float) -> list[dict]:
@@ -358,6 +387,10 @@ def guardrail_flags(guardrails: list[str], compared: dict, lean: float) -> list[
 def guardrail_text(flag: dict) -> str:
     return (f"Guardrail {LABELS[flag['metric']].lower()}: {flag['option']} trails {flag['leader']} "
             f"({percent(flag['confidence'])} confident).")
+
+
+def md(text: str) -> str:
+    return str(text).replace("|", "\\|")
 
 
 def cell(stat: dict) -> str:
@@ -379,7 +412,7 @@ def write_markdown(path: Path, report: dict) -> None:
               "| --- | " + " | ".join("---" for _ in METRICS) + " | --- | --- | --- |"]
     for name, row in report["options"].items():
         minutes = "not recorded" if row["minutes_per_attempt"] is None else f"{row['minutes_per_attempt']:.1f}"
-        lines.append(f"| {name} | " + " | ".join(cell(row[m]) for m in METRICS)
+        lines.append(f"| {md(name)} | " + " | ".join(cell(row[m]) for m in METRICS)
                      + f" | {money(row['cost_per_attempt'])} | {minutes} | {money(row['cost_per_merge_ready'])} |")
     lines += ["", "## How sure", "",
               f"Each row compares the metric's leader with another option, task by task. Gap is the leader's "
@@ -389,7 +422,7 @@ def write_markdown(path: Path, report: dict) -> None:
               "| --- | --- | --- | --- | --- | --- | --- |"]
     for m, entry in report["comparisons"].items():
         for p in entry["pairs"]:
-            lines.append(f"| {LABELS[m]} | {p['leader']} | {p['other']} | {p['tasks']} | {percent(p['confidence'])} | "
+            lines.append(f"| {LABELS[m]} | {md(p['leader'])} | {md(p['other'])} | {p['tasks']} | {percent(p['confidence'])} | "
                          f"{points(p['gap_low'])} to {points(p['gap_high'])} | {percent(p['within_margin'])} |")
     ratios = report["ratios"]
     if ratios["cost"] or ratios["time"]:
@@ -400,11 +433,11 @@ def write_markdown(path: Path, report: dict) -> None:
             entry = ratios[key]
             if not entry:
                 continue
-            lines += [f"| Option | {label} vs {entry['against']} | {word} |", "| --- | --- | --- |"]
+            lines += [f"| Option | {label} vs {md(entry['against'])} | {word} |", "| --- | --- | --- |"]
             for name, r in entry["ratios"].items():
                 text = "not recorded" if r is None else f"{r['median']:.2f}x ({r['low']:.2f} to {r['high']:.2f})"
                 on = "-" if r is None else f"{r['lower_on']} of {r['tasks']}"
-                lines.append(f"| {name} | {text} | {on} |")
+                lines.append(f"| {md(name)} | {text} | {on} |")
             lines.append("")
     lines += ["", "## Evidence", "", f"- Tasks compared: {len(report['shared_tasks'])}; attempts per task: {report['attempts_per_task']}."]
     lines += [f"- {note}" for note in report["notices"][:NOTICES_SHOWN]]
@@ -415,7 +448,10 @@ def write_markdown(path: Path, report: dict) -> None:
     lines += ["", f"Settings: {rule}; guardrails: {', '.join(s['guardrails']) or 'none'}; "
               f"cheaper option preferred when within margin: {'yes' if s['prefer_cheaper'] else 'no'}; margin "
               f"{s['margin'] * 100:.0f} points; clear at {s['bar'] * 100:.0f}%, leaning and within margin at "
-              f"{s['lean'] * 100:.0f}%; within margin needs at least {s['min_tasks_within']} compared tasks.", ""]
+              f"{s['lean'] * 100:.0f}%; within margin needs at least {s['min_tasks_within']} compared tasks; "
+              f"calls on fewer than {s['warn_below_tasks']} compared tasks carry a warning"
+              + ("; attempts were extended after the first result, as agreed before the runs" if s["extended"] else "")
+              + ".", ""]
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -433,7 +469,8 @@ def wrap(text: str, width: int) -> list[str]:
 def write_card(path: Path, report: dict) -> None:
     """A 1200x630 summary image: the headline, each option's decided rate and cost, and the evidence size."""
     c = PALETTE
-    metric = report["settings"]["decide_on"] or "merge-ready"
+    metric = report["settings"]["decide_on"] or next(
+        (m for m in METRICS if any(row[m]["decided"] for row in report["options"].values())), "merge-ready")
     out = ['<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" '
            'font-family="SF Pro Display, -apple-system, Helvetica, Arial, sans-serif">',
            '<defs>',
@@ -449,7 +486,10 @@ def write_card(path: Path, report: dict) -> None:
     if report["title"]:
         out.append(f'<text x="60" y="{y}" fill="{c["muted"]}" font-size="26">{escape(report["title"])}</text>')
         y += 50
-    for line in wrap(report["decision"]["headline"], 54)[:4]:
+    headline = wrap(report["decision"]["headline"], 54)
+    if len(headline) > 4:
+        headline = headline[:3] + [" ".join(headline[3].split()[:-2]) + " \u2026 (see verdict.md)"]
+    for line in headline:
         out.append(f'<text x="60" y="{y}" fill="{c["text"]}" font-size="34" font-weight="bold">{escape(line)}</text>')
         y += 44
     y += 20
@@ -492,17 +532,12 @@ def build_report(args, summaries: dict, summarize, relai_dir: Path) -> dict | No
     if not shared:
         return None
     notices = []
+    if args.extended:
+        notices.append("Attempts were added to every option after the first result, as agreed before the runs.")
     left_out = [t for t in every if t not in shared]
     if left_out:
         notices.append(f"Left out, not scored for every option: {', '.join(left_out)}.")
     names = list(summaries)
-    frozen = summarize.frozen_state(relai_dir).get("tests", {})
-    for name in names:
-        notices += [f"{name}: {w}" for w in summarize.frozen_warnings(relai_dir, summaries[name])
-                    + summarize.evidence_warnings(summaries[name])]
-    for name in names[1:]:
-        notices += [f"{names[0]} vs {name}: {w}" for w in
-                    summarize.comparison_warnings(summaries[names[0]], summaries[name], frozen)]
     rows = {name: option_row(data[name], shared) for name in names}
     for name, row in rows.items():
         undecided = {m: row["attempts"] - row[m]["decided"] for m in METRICS if row[m]["decided"] < row["attempts"]}
@@ -518,6 +553,13 @@ def build_report(args, summaries: dict, summarize, relai_dir: Path) -> dict | No
     if len(names) > 2:
         notices.append("With more than two options, each metric's leader is compared with each other option; "
                        "the leader was chosen from the same results, so its confidence is somewhat optimistic.")
+    frozen = summarize.frozen_state(relai_dir).get("tests", {})
+    for name in names:
+        notices += [f"{name}: {w}" for w in summarize.frozen_warnings(relai_dir, summaries[name])
+                    + summarize.evidence_warnings(summaries[name])]
+    for name in names[1:]:
+        notices += [f"{names[0]} vs {name}: {w}" for w in
+                    summarize.comparison_warnings(summaries[names[0]], summaries[name], frozen)]
     ratios = {"cost": None, "time": None}
     for key, label, field in (("costs", "cost", "cost_per_attempt"), ("seconds", "time", "minutes_per_attempt")):
         recorded = {n: rows[n][field] for n in names if rows[n][field] is not None}
@@ -529,7 +571,8 @@ def build_report(args, summaries: dict, summarize, relai_dir: Path) -> dict | No
     decision = decide(args, rows, compared, len(shared), attempts)
     settings = {"decide_on": args.decide_on, "guardrails": args.guardrail or [], "prefer_cheaper": args.prefer_cheaper,
                 "margin": args.margin, "bar": args.bar, "lean": args.lean,
-                "min_tasks_within": args.min_tasks_within, "priors": PRIORS}
+                "min_tasks_within": args.min_tasks_within, "warn_below_tasks": args.warn_below_tasks,
+                "extended": args.extended, "priors": PRIORS}
     return {"title": args.title, "decision": decision, "settings": settings, "options": rows, "comparisons": compared,
             "ratios": ratios, "guardrails": guardrail_flags(args.guardrail or [], compared, args.lean),
             "shared_tasks": shared, "attempts_per_task": attempts, "notices": notices,
@@ -547,6 +590,9 @@ def main() -> int:
     parser.add_argument("--bar", type=float, default=0.95)
     parser.add_argument("--lean", type=float, default=0.80)
     parser.add_argument("--min-tasks-within", type=int, default=10)
+    parser.add_argument("--warn-below-tasks", type=int, default=3)
+    parser.add_argument("--extended", action="store_true",
+                        help="attempts were added to every option after the first result, as agreed before the runs")
     parser.add_argument("--out", required=True, help="for example relai/records/verdict/<date>-<slug>")
     parser.add_argument("--title")
     parser.add_argument("--png", action="store_true")
@@ -557,10 +603,17 @@ def main() -> int:
         return 2
     fractions = {"--margin": args.margin, "--bar": args.bar, "--lean": args.lean}
     wrong = [f"{flag} {value}" for flag, value in fractions.items() if not 0 < value < 1]
-    if wrong or args.min_tasks_within < 1:
-        print("error: --margin, --bar and --lean are fractions between 0 and 1 (a 10-point margin is "
-              f"0.10), and --min-tasks-within is at least 1; got {', '.join(wrong) or args.min_tasks_within}",
-              file=sys.stderr)
+    if args.bar < args.lean:
+        wrong.append(f"--bar {args.bar} is below --lean {args.lean}")
+    wrong += [f"{flag} {value}" for flag, value in (("--min-tasks-within", args.min_tasks_within),
+                                                    ("--warn-below-tasks", args.warn_below_tasks)) if value < 1]
+    if wrong:
+        print(f"error: {', '.join(wrong)}. --margin, --bar and --lean are fractions between 0 and 1 (a 10-point "
+              "margin is 0.10), --bar is at least --lean, and the task counts are at least 1", file=sys.stderr)
+        return 2
+    paths = [p.resolve() for _, dirs in args.option for p in dirs]
+    if len(paths) != len(set(paths)):
+        print("error: two options name the same run directory", file=sys.stderr)
         return 2
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
