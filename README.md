@@ -251,6 +251,7 @@ Name a skill in your request, or describe what you want and your coding agent pi
 | `improve` | A tested change on a branch, with before-and-after results. | You want to fix failures or compare models and prompts. |
 | `loop` | Repeated rounds of learning and improvement. | New traces, feedback or evals keep arriving. |
 | `coding-evals` | Evals from your merged pull requests and a report on your coding agent. | You want to measure the coding agent your team uses. |
+| `verdict` | A recommendation between coding agents, models or setups on your repository, with how sure it is and what each costs. | You want to choose which coding agent to use. |
 
 ## FAQ
 

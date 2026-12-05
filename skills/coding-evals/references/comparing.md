@@ -109,6 +109,8 @@ Only when the user wants to compare different coding agents. Follow *Comparing a
   them (*Setups*), or matched setups written as `[[coding_evals.setups]]` with `agent`.
 - **Timeouts.** Use the agreed time budget for comparisons that measure speed; otherwise size
   `[agent].timeout_sec` using the slowest compared agent's measured trial (*Before any paid run*).
+- **The judge.** When a compared agent uses the judge's model family, say so with the run plan and
+  offer a judge from another family before the first run; every compared run uses the same judge.
 
 ## Setups: does our setup help?
 
@@ -155,8 +157,9 @@ Report per setup, beside the solved rate, the trajectory criteria for process re
 (running the tests, linter or build), "not recorded" for runs without a run record. A task every
 setup solves separates nothing on the solved rate. Fix the task set and attempts per task before
 seeing the compared setups' results; if the results are too noisy to support a conclusion, add
-the same attempts to every task and setup, and report that attempts were extended after seeing
-results.
+the same attempts, or the same new frozen tasks, to every setup (new tasks usually narrow the
+answer more, because results vary more between tasks than between attempts), and report that the
+evidence was extended after seeing results.
 
 **Which parts help.** One setup per part left out (a section of an instruction file, a skill, a
 hook, an MCP server). Trials grow as parts × tasks × attempts, so run it on the tasks that

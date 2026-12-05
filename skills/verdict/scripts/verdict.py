@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+"""Compare coding-agent options run on the same frozen tasks, with a confidence for each difference.
+
+Usage:
+  python3 relai/bin/verdict.py --option NAME=RUN_DIR[,RUN_DIR...] --option NAME=RUN_DIR [...]
+      [--decide-on METRIC] [--guardrail METRIC ...] [--prefer-cheaper]
+      [--margin 0.10] [--bar 0.95] [--lean 0.80] [--within-bar 0.80] [--min-tasks-within 10]
+      --out DIR [--title TEXT] [--png] [--relai-dir DIR]
+
+Copy this file into relai/bin/, beside summarize.py: it reads every run with summarize.py, so
+attempts are classified and scored exactly as summarize.py reports them.
+
+Metrics decided per attempt: solved, merge-ready, trustworthy and codebase-fit (coding-evals
+comparing.md defines them). Attempts that are pending, in error or not recorded are left out of
+that metric and counted apart. Cost per attempt and the agent's time per attempt are reported
+beside them, with each option's per-task ratio to the cheapest and the fastest.
+
+For each metric, the option with the highest rate is compared with every other option on the
+tasks both scored. The confidence is the posterior probability that the leader's typical
+advantage is above zero, under a hierarchical logistic model that treats tasks as a sample of
+the repository's work: task difficulty is shared by both options, and the advantage varies by
+task. "Within margin" is the probability that the leader's advantage is under --margin rate points.
+
+The headline follows a rule only when --decide-on names the metric the user decides on; its
+name is recorded as decision.rule:
+  1. "cheaper and within margin": with --prefer-cheaper, cost recorded for every attempt of both
+     options and at least --min-tasks-within compared tasks, the cheapest option whose confidence
+     of being within --margin of the leader reaches --within-bar;
+  2. "clear": the leader, when its confidence against every other compared option reaches --bar;
+  3. "leaning": when its lowest confidence against another option reaches --lean;
+  4. "too close": otherwise;
+  "no evidence" when no option could be compared on that metric.
+Without --decide-on the rule is "tradeoff": the headline names, per metric, the leader when its
+confidence reaches --lean and otherwise "no difference detected", and the cheapest option. A
+--guardrail metric on which an option trails the leader with --lean confidence is reported as a
+notice for that option; it does not change the rule.
+
+Writes verdict.json, verdict.md and card.svg to --out (card.png too with --png when rsvg-convert
+is installed). The same input always gives the same output. Exits 2 on invalid settings and when
+the options share no scored task.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import shutil
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+METRICS = ("solved", "merge-ready", "trustworthy", "codebase-fit")
+LABELS = {"solved": "Solved", "merge-ready": "Merge-ready", "trustworthy": "Trustworthy", "codebase-fit": "Codebase fit"}
+NOTICES_SHOWN = 8
+PRIORS = {"s_alpha": 2.0, "s_mu": 1.5, "s_tau": 1.0}
+PALETTE = {"background": "#0f172a", "text": "#f8fafc", "muted": "#94a3b8", "accent": "#38bdf8",
+           "bar": "#334155", "fill": "#38bdf8", "warn": "#fbbf24"}
+
+
+def grid(low: float, high: float, n: int) -> list[float]:
+    return [low + (high - low) * i / (n - 1) for i in range(n)]
+
+
+ALPHA = grid(-6.0, 6.0, 41)
+DELTA = grid(-8.0, 8.0, 81)
+MU = grid(-6.0, 6.0, 81)
+TAU = grid(0.05, 3.0, 30)
+
+
+def sigmoid(x: float) -> float:
+    return 1.0 / (1.0 + math.exp(-x))
+
+
+def log_normal(x: float, mean: float, sd: float) -> float:
+    return -0.5 * ((x - mean) / sd) ** 2 - math.log(sd * math.sqrt(2 * math.pi))
+
+
+class Model:
+    """Posterior over the typical advantage (mu) and its spread across tasks (tau), on a grid."""
+
+    def __init__(self, s_alpha: float = PRIORS["s_alpha"], s_mu: float = PRIORS["s_mu"],
+                 s_tau: float = PRIORS["s_tau"]) -> None:
+        weights = [math.exp(log_normal(a, 0.0, s_alpha)) for a in ALPHA]
+        total = sum(weights)
+        self.alpha_weights = [w / total for w in weights]
+        self.cells = [(mu, tau) for mu in MU for tau in TAU]
+        raw = [[math.exp(log_normal(d, mu, tau)) for mu, tau in self.cells] for d in DELTA]
+        sums = [sum(column) for column in zip(*raw)]
+        self.kernel = [[value / total for value, total in zip(row, sums)] for row in raw]
+        self.log_prior = [log_normal(mu, 0.0, s_mu) + log_normal(tau, 0.0, s_tau) for mu, tau in self.cells]
+        self.cache: dict[tuple, list[float]] = {}
+
+    def task_loglik(self, counts: tuple) -> list[float]:
+        if counts in self.cache:
+            return self.cache[counts]
+        ka, na, kb, nb = counts
+        ca, cb = math.comb(na, ka), math.comb(nb, kb)
+        by_delta = []
+        for d in DELTA:
+            value = 0.0
+            for a, w in zip(ALPHA, self.alpha_weights):
+                pa, pb = sigmoid(a + d / 2), sigmoid(a - d / 2)
+                value += w * ca * pa ** ka * (1 - pa) ** (na - ka) * cb * pb ** kb * (1 - pb) ** (nb - kb)
+            by_delta.append(value)
+        totals = [0.0] * len(self.cells)
+        for weight, row in zip(by_delta, self.kernel):
+            if weight > 0:
+                totals = [t + weight * r for t, r in zip(totals, row)]
+        result = [math.log(max(t, 1e-300)) for t in totals]
+        self.cache[counts] = result
+        return result
+
+    def posterior(self, tasks: list[tuple]) -> list[float]:
+        logs = list(self.log_prior)
+        for counts in tasks:
+            logs = [x + y for x, y in zip(logs, self.task_loglik(counts))]
+        top = max(logs)
+        weights = [math.exp(x - top) for x in logs]
+        total = sum(weights)
+        return [w / total for w in weights]
+
+    def compare(self, tasks: list[tuple], margin: float, level: float = 0.90) -> dict:
+        """Confidence A is ahead, the gap's interval in rate points and the confidence the gap is under margin."""
+        weights = self.posterior(tasks)
+        met = sum(t[0] + t[2] for t in tasks)
+        scored = sum(t[1] + t[3] for t in tasks)
+        pooled = min(max(met / scored, 0.02), 0.98)
+        base = math.log(pooled / (1 - pooled))
+        ahead = within = 0.0
+        gaps = []
+        for (mu, _), w in zip(self.cells, weights):
+            gap = sigmoid(base + mu / 2) - sigmoid(base - mu / 2)
+            gaps.append((gap, w))
+            ahead += w if mu > 0 else w / 2 if mu == 0 else 0.0
+            within += w if gap < margin else 0.0
+        gaps.sort()
+        low = high = None
+        cumulative = 0.0
+        for gap, w in gaps:
+            cumulative += w
+            if low is None and cumulative >= (1 - level) / 2:
+                low = gap
+            if high is None and cumulative >= 1 - (1 - level) / 2:
+                high = gap
+        return {"confidence": ahead, "gap_low": low, "gap_high": high if high is not None else gaps[-1][0],
+                "within_margin": within}
+
+
+def percent(p: float) -> str:
+    """Whole percents, never 0% or 100%."""
+    if p > 0.99:
+        return "over 99%"
+    if p < 0.01:
+        return "under 1%"
+    return f"{round(p * 100)}%"
+
+
+def points(x: float) -> str:
+    return f"{x * 100:+.0f}"
+
+
+def attempt_values(rec: dict, summarize) -> dict:
+    """Each metric's outcome for one attempt: 1, 0, or None when it is not decided."""
+    values = {m: None for m in METRICS}
+    if rec["status"] in summarize.SOLVED_STATUSES and rec.get("primary"):
+        primary = rec["evaluators"].get(rec["primary"], {})
+        if primary.get("state") == "scored":
+            values["solved"] = int(summarize.normalized(primary["score"], primary["min"], primary["max"]) >= 1.0)
+    merge, trust = summarize.attempt_headline(rec)
+    values["merge-ready"] = {"met": 1, "minor": 0, "missed": 0}.get(merge)
+    values["trustworthy"] = {"met": 1, "missed": 0}.get(trust)
+    review = rec["evaluators"].get(summarize.CODE_REVIEW, {})
+    fit = (review.get("criteria") or {}).get("codebase-fit")
+    if rec["status"] in summarize.SOLVED_STATUSES and review.get("state") == "scored" and fit is not None:
+        values["codebase-fit"] = int(summarize.normalized(fit, review["min"], review["max"]) >= 1.0)
+    cost = (rec.get("usage") or {}).get("cost_usd")
+    values["cost"] = cost if summarize.valid_number(cost) else None
+    seconds = (rec.get("timing") or {}).get("agent_execution")
+    values["seconds"] = seconds if summarize.valid_number(seconds) else None
+    return values
+
+
+def collect(summary: dict, summarize) -> dict:
+    """Per test: per metric (met, decided) and the attempts' cost and agent seconds."""
+    tests = {}
+    for name, test in summary["tests"].items():
+        values = [attempt_values(rec, summarize) for rec in test["trials"]]
+        entry = {"attempts": len(values)}
+        for m in METRICS:
+            decided = [v[m] for v in values if v[m] is not None]
+            entry[m] = (sum(decided), len(decided))
+        entry["costs"] = [v["cost"] for v in values if v["cost"] is not None]
+        entry["seconds"] = [v["seconds"] for v in values if v["seconds"] is not None]
+        tests[name] = entry
+    return tests
+
+
+def option_row(tests: dict, shared: list[str]) -> dict:
+    row = {}
+    attempts = sum(tests[t]["attempts"] for t in shared)
+    for m in METRICS:
+        met = sum(tests[t][m][0] for t in shared)
+        decided = sum(tests[t][m][1] for t in shared)
+        row[m] = {"met": met, "decided": decided, "rate": met / decided if decided else None}
+    costs = [c for t in shared for c in tests[t]["costs"]]
+    seconds = [s for t in shared for s in tests[t]["seconds"]]
+    row["attempts"] = attempts
+    row["cost_per_attempt"] = statistics.fmean(costs) if costs else None
+    row["cost_recorded"] = len(costs)
+    row["minutes_per_attempt"] = statistics.fmean(seconds) / 60 if seconds else None
+    row["time_recorded"] = len(seconds)
+    merge = row["merge-ready"]["met"]
+    row["cost_per_merge_ready"] = sum(costs) / merge if merge and len(costs) == attempts else None
+    return row
+
+
+def ratio(tests_a: dict, tests_b: dict, shared: list[str], key: str) -> dict | None:
+    """Per-task ratio of A's mean to B's mean: median, lowest and highest, and on how many tasks A is lower."""
+    ratios = []
+    for t in shared:
+        a, b = tests_a[t][key], tests_b[t][key]
+        if a and b and statistics.fmean(b) > 0:
+            ratios.append(statistics.fmean(a) / statistics.fmean(b))
+    if not ratios:
+        return None
+    return {"median": statistics.median(ratios), "low": min(ratios), "high": max(ratios),
+            "lower_on": sum(r < 1 for r in ratios), "tasks": len(ratios)}
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def cost_complete(row: dict) -> bool:
+    return row["cost_per_attempt"] is not None and row["cost_recorded"] == row["attempts"]
+
+
+def leader(rows: dict, metric: str) -> str | None:
+    ranked = [(r[metric]["rate"], r["solved"]["rate"] or 0, name) for name, r in rows.items() if r[metric]["rate"] is not None]
+    if not ranked:
+        return None
+    ranked.sort(key=lambda x: (-x[0], -x[1], x[2]))
+    return ranked[0][2]
+
+
+def comparisons(model: Model, data: dict, rows: dict, shared: list[str], margin: float) -> dict:
+    out = {}
+    for m in METRICS:
+        top = leader(rows, m)
+        if top is None:
+            continue
+        pairs, unmeasured = [], []
+        for other in rows:
+            if other == top:
+                continue
+            counts = [data[top][t][m] + data[other][t][m] for t in shared
+                      if data[top][t][m][1] and data[other][t][m][1]]
+            if not counts:
+                unmeasured.append(other)
+                continue
+            result = model.compare(counts, margin)
+            pairs.append({"leader": top, "other": other, "tasks": len(counts), **result})
+        out[m] = {"leader": top, "pairs": sorted(pairs, key=lambda p: (p["confidence"], p["other"])),
+                  "unmeasured": unmeasured}
+    return out
+
+
+def task_scope(pairs: list[dict], attempts: str) -> str:
+    counts = sorted({p["tasks"] for p in pairs})
+    tasks = plural(counts[0], "task") if len(counts) == 1 else f"{counts[0]} to {counts[-1]} tasks"
+    return f"on {tasks}, {attempts} attempts each"
+
+
+def tradeoff(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dict:
+    parts = []
+    for m, entry in compared.items():
+        if not entry["pairs"]:
+            continue
+        weakest = entry["pairs"][0]
+        if weakest["confidence"] >= args.lean:
+            parts.append(f"{LABELS[m].lower()}: {entry['leader']} ahead ({percent(weakest['confidence'])} confident "
+                         f"against {weakest['other']})")
+        else:
+            parts.append(f"{LABELS[m].lower()}: no difference detected")
+    if all(cost_complete(r) for r in rows.values()):
+        lowest = min(r["cost_per_attempt"] for r in rows.values())
+        cheapest = sorted(n for n, r in rows.items() if r["cost_per_attempt"] == lowest)
+        parts.append(f"lowest cost per attempt: {cheapest[0]}" if len(cheapest) == 1 else
+                     "cost per attempt: no difference")
+    else:
+        parts.append("cost not recorded for every attempt")
+    return {"rule": "tradeoff", "choice": None, "notes": [],
+            "headline": f"Trade-off on {plural(tasks, 'task')}, {attempts} attempts each (no decision metric set): "
+                        + "; ".join(parts) + "."}
+
+
+def decide(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dict:
+    if not args.decide_on:
+        return tradeoff(args, rows, compared, tasks, attempts)
+    metric = args.decide_on
+    name = LABELS[metric].lower()
+    entry = compared.get(metric)
+    if not entry or not entry["pairs"]:
+        return {"rule": "no evidence", "choice": None, "notes": [],
+                "headline": f"Not enough decided attempts on {name} to compare the options "
+                            f"({plural(tasks, 'task')}, {attempts} attempts each)."}
+    top, pairs = entry["leader"], entry["pairs"]
+    scope = task_scope(pairs, attempts)
+    notes = []
+    if entry["unmeasured"]:
+        notes.append(f"Not compared on {name} (no decided attempts): {', '.join(entry['unmeasured'])}.")
+    if args.prefer_cheaper:
+        missing = [n for n in [top] + [p["other"] for p in pairs] if not cost_complete(rows[n])]
+        cheaper = [p for p in pairs if cost_complete(rows[top]) and cost_complete(rows[p["other"]])
+                   and rows[p["other"]]["cost_per_attempt"] < rows[top]["cost_per_attempt"]
+                   and p["within_margin"] >= args.within_bar]
+        enough = [p for p in cheaper if p["tasks"] >= args.min_tasks_within]
+        if missing:
+            notes.append("The cheaper-option rule was not applied: cost is not recorded for every attempt of "
+                         + ", ".join(missing) + ".")
+        elif cheaper and not enough:
+            notes.append(f"An 'as good as' claim needs at least {args.min_tasks_within} compared tasks; with "
+                         f"{max(p['tasks'] for p in cheaper)} it is not made.")
+        elif enough:
+            pick = min(enough, key=lambda p: (rows[p["other"]]["cost_per_attempt"], p["other"]))
+            share = rows[pick["other"]]["cost_per_attempt"] / rows[top]["cost_per_attempt"]
+            return {"rule": "cheaper and within margin", "choice": pick["other"], "notes": notes,
+                    "headline": f"Use {pick['other']}: within {args.margin * 100:.0f} points of {top} on {name} "
+                                f"({percent(pick['within_margin'])} confident) at {share:.2f}x the cost per attempt, "
+                                f"{task_scope([pick], attempts)}."}
+    weakest = pairs[0]
+    others = "every other option" if not entry["unmeasured"] else "every other option compared"
+    if all(p["confidence"] >= args.bar for p in pairs):
+        return {"rule": "clear", "choice": top, "notes": notes,
+                "headline": f"Use {top}: higher {name} than {others} ({percent(weakest['confidence'])} "
+                            f"confident), {scope}."}
+    if weakest["confidence"] >= args.lean:
+        return {"rule": "leaning", "choice": top, "notes": notes,
+                "headline": f"Leaning {top} on {name} ({percent(weakest['confidence'])} confident against "
+                            f"{weakest['other']}), {scope}. More tasks would settle it."}
+    return {"rule": "too close", "choice": None, "notes": notes,
+            "headline": f"Too close to call on {name} {scope}: no difference detected between {top} and "
+                        f"{weakest['other']} ({percent(weakest['confidence'])} confident {top} is ahead)."}
+
+
+def guardrail_flags(guardrails: list[str], compared: dict, lean: float) -> list[dict]:
+    flags = []
+    for m in dict.fromkeys(guardrails):
+        for p in (compared.get(m) or {}).get("pairs", []):
+            if p["confidence"] >= lean:
+                flags.append({"metric": m, "option": p["other"], "leader": p["leader"], "confidence": p["confidence"]})
+    return flags
+
+
+def guardrail_text(flag: dict) -> str:
+    return (f"Guardrail {LABELS[flag['metric']].lower()}: {flag['option']} trails {flag['leader']} "
+            f"({percent(flag['confidence'])} confident).")
+
+
+def cell(stat: dict) -> str:
+    if not stat["decided"]:
+        return "not recorded"
+    return f"{stat['met']}/{stat['decided']} ({stat['rate'] * 100:.0f}%)"
+
+
+def money(value) -> str:
+    return "not computed" if value is None else f"${value:.2f}"
+
+
+def write_markdown(path: Path, report: dict) -> None:
+    lines = [f"# Verdict{': ' + report['title'] if report['title'] else ''}", "", f"**{report['decision']['headline']}**", ""]
+    for note in report["decision"].get("notes", []) + [guardrail_text(f) for f in report["guardrails"]]:
+        lines.append(f"- {note}")
+    lines += ["", "## Options", "",
+              "| Option | " + " | ".join(LABELS[m] for m in METRICS) + " | Cost per attempt | Agent minutes per attempt | Cost per merge-ready fix |",
+              "| --- | " + " | ".join("---" for _ in METRICS) + " | --- | --- | --- |"]
+    for name, row in report["options"].items():
+        minutes = "not recorded" if row["minutes_per_attempt"] is None else f"{row['minutes_per_attempt']:.1f}"
+        lines.append(f"| {name} | " + " | ".join(cell(row[m]) for m in METRICS)
+                     + f" | {money(row['cost_per_attempt'])} | {minutes} | {money(row['cost_per_merge_ready'])} |")
+    lines += ["", "## How sure", "",
+              f"Each row compares the metric's leader with another option, task by task. Gap is the leader's "
+              f"advantage in rate points (90% interval). Within margin is the confidence the gap is under "
+              f"{report['settings']['margin'] * 100:.0f} points.", "",
+              "| Metric | Leader | Compared with | Tasks | Confidence leader is ahead | Gap (points) | Within margin |",
+              "| --- | --- | --- | --- | --- | --- | --- |"]
+    for m, entry in report["comparisons"].items():
+        for p in entry["pairs"]:
+            lines.append(f"| {LABELS[m]} | {p['leader']} | {p['other']} | {p['tasks']} | {percent(p['confidence'])} | "
+                         f"{points(p['gap_low'])} to {points(p['gap_high'])} | {percent(p['within_margin'])} |")
+    ratios = report["ratios"]
+    if ratios["cost"] or ratios["time"]:
+        lines += ["", "## Cost and time", "",
+                  "Per-task ratio of each option's mean to the cheapest or fastest option's: median (lowest to "
+                  "highest), and on how many tasks it was lower.", ""]
+        for key, label, word in (("cost", "Cost", "Lower cost on"), ("time", "Agent time", "Faster on")):
+            entry = ratios[key]
+            if not entry:
+                continue
+            lines += [f"| Option | {label} vs {entry['against']} | {word} |", "| --- | --- | --- |"]
+            for name, r in entry["ratios"].items():
+                text = "not recorded" if r is None else f"{r['median']:.2f}x ({r['low']:.2f} to {r['high']:.2f})"
+                on = "-" if r is None else f"{r['lower_on']} of {r['tasks']}"
+                lines.append(f"| {name} | {text} | {on} |")
+            lines.append("")
+    lines += ["", "## Evidence", "", f"- Tasks compared: {len(report['shared_tasks'])}; attempts per task: {report['attempts_per_task']}."]
+    lines += [f"- {note}" for note in report["notices"][:NOTICES_SHOWN]]
+    if len(report["notices"]) > NOTICES_SHOWN:
+        lines.append(f"- {len(report['notices']) - NOTICES_SHOWN} more notices in verdict.json.")
+    s = report["settings"]
+    rule = f"decided on {s['decide_on']}" if s["decide_on"] else "no decision metric (trade-off only)"
+    lines += ["", f"Settings: {rule}; guardrails: {', '.join(s['guardrails']) or 'none'}; "
+              f"cheaper option preferred when within margin: {'yes' if s['prefer_cheaper'] else 'no'}; margin "
+              f"{s['margin'] * 100:.0f} points; clear at {s['bar'] * 100:.0f}%, leaning at {s['lean'] * 100:.0f}%; "
+              f"within margin at {s['within_bar'] * 100:.0f}% with at least {s['min_tasks_within']} tasks.", ""]
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def wrap(text: str, width: int) -> list[str]:
+    lines, current = [], ""
+    for word in text.split():
+        if current and len(current) + 1 + len(word) > width:
+            lines.append(current)
+            current = word
+        else:
+            current = f"{current} {word}".strip()
+    return lines + ([current] if current else [])
+
+
+def write_card(path: Path, report: dict) -> None:
+    """A 1200x630 summary image: the headline, each option's decided rate and cost, and the evidence size."""
+    c = PALETTE
+    metric = report["settings"]["decide_on"] or "merge-ready"
+    out = ['<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" '
+           'font-family="Helvetica, Arial, sans-serif">',
+           f'<rect width="1200" height="630" fill="{c["background"]}"/>']
+    y = 80
+    if report["title"]:
+        out.append(f'<text x="60" y="{y}" fill="{c["muted"]}" font-size="26">{escape(report["title"])}</text>')
+        y += 50
+    for line in wrap(report["decision"]["headline"], 54)[:4]:
+        out.append(f'<text x="60" y="{y}" fill="{c["text"]}" font-size="34" font-weight="bold">{escape(line)}</text>')
+        y += 44
+    y += 20
+    shown = f"{LABELS[metric]} rate" + ("" if report["settings"]["decide_on"] else " (no decision metric set)")
+    out.append(f'<text x="60" y="{y}" fill="{c["muted"]}" font-size="22">{escape(shown)}</text>')
+    out.append(f'<text x="1000" y="{y}" fill="{c["muted"]}" font-size="22">Cost per attempt</text>')
+    y += 16
+    warned = {flag["option"] for flag in report["guardrails"]}
+    for name, row in list(report["options"].items())[:5]:
+        stat = row[metric]
+        y += 44
+        label = name if len(name) <= 30 else name[:29] + "\u2026"
+        out.append(f'<text x="60" y="{y}" fill="{c["warn"] if name in warned else c["text"]}" font-size="24">'
+                   f'{escape(label)}</text>')
+        out.append(f'<rect x="480" y="{y - 20}" width="260" height="22" rx="4" fill="{c["bar"]}"/>')
+        if stat["rate"] is not None:
+            out.append(f'<rect x="480" y="{y - 20}" width="{260 * stat["rate"]:.0f}" height="22" rx="4" fill="{c["fill"]}"/>')
+        out.append(f'<text x="755" y="{y}" fill="{c["text"]}" font-size="22">{escape(cell(stat))}</text>')
+        out.append(f'<text x="1000" y="{y}" fill="{c["text"]}" font-size="22">{escape(money(row["cost_per_attempt"]))}</text>')
+    footer = f"{plural(len(report['shared_tasks']), 'task')}, {report['attempts_per_task']} attempts each."
+    if len(report["options"]) > 5:
+        footer += f" {len(report['options']) - 5} more options in verdict.md."
+    out.append(f'<text x="60" y="600" fill="{c["muted"]}" font-size="20">{escape(footer)}</text>')
+    out.append("</svg>")
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+def parse_option(text: str) -> tuple[str, list[Path]]:
+    name, sep, dirs = text.partition("=")
+    if not sep or not name.strip() or not dirs.strip():
+        raise argparse.ArgumentTypeError(f"expected NAME=RUN_DIR[,RUN_DIR...], got {text!r}")
+    return name.strip(), [Path(d) for d in dirs.split(",") if d.strip()]
+
+
+def build_report(args, summaries: dict, summarize, relai_dir: Path) -> dict | None:
+    data = {name: collect(s, summarize) for name, s in summaries.items()}
+    every = sorted(set().union(*(set(d) for d in data.values())))
+    shared = [t for t in every if all(t in d and any(d[t][m][1] for m in METRICS) for d in data.values())]
+    if not shared:
+        return None
+    notices = []
+    left_out = [t for t in every if t not in shared]
+    if left_out:
+        notices.append(f"Left out, not scored for every option: {', '.join(left_out)}.")
+    names = list(summaries)
+    frozen = summarize.frozen_state(relai_dir).get("tests", {})
+    for name in names:
+        notices += [f"{name}: {w}" for w in summarize.frozen_warnings(relai_dir, summaries[name])
+                    + summarize.evidence_warnings(summaries[name])]
+    for name in names[1:]:
+        notices += [f"{names[0]} vs {name}: {w}" for w in
+                    summarize.comparison_warnings(summaries[names[0]], summaries[name], frozen)]
+    rows = {name: option_row(data[name], shared) for name in names}
+    for name, row in rows.items():
+        undecided = {m: row["attempts"] - row[m]["decided"] for m in METRICS if row[m]["decided"] < row["attempts"]}
+        if undecided:
+            notices.append(f"{name}: attempts not decided (pending, in error, not recorded or not run): "
+                           + ", ".join(f"{LABELS[m].lower()} {n}" for m, n in undecided.items()) + ".")
+        if row["cost_recorded"] < row["attempts"]:
+            notices.append(f"{name}: cost recorded for {row['cost_recorded']} of {row['attempts']} attempts.")
+    counts = sorted({data[n][t]["attempts"] for n in names for t in shared})
+    attempts = str(counts[0]) if len(counts) == 1 else f"{counts[0]} to {counts[-1]}"
+    model = Model()
+    compared = comparisons(model, data, rows, shared, args.margin)
+    if len(names) > 2:
+        notices.append("With more than two options, each metric's leader is compared with each other option; "
+                       "the leader was chosen from the same results, so its confidence is somewhat optimistic.")
+    ratios = {"cost": None, "time": None}
+    for key, label, field in (("costs", "cost", "cost_per_attempt"), ("seconds", "time", "minutes_per_attempt")):
+        recorded = {n: rows[n][field] for n in names if rows[n][field] is not None}
+        if not recorded:
+            continue
+        best = min(recorded, key=lambda n: (recorded[n], n))
+        ratios[label] = {"against": best, "ratios": {n: ratio(data[n], data[best], shared, key)
+                                                     for n in names if n != best}}
+    decision = decide(args, rows, compared, len(shared), attempts)
+    settings = {"decide_on": args.decide_on, "guardrails": args.guardrail or [], "prefer_cheaper": args.prefer_cheaper,
+                "margin": args.margin, "bar": args.bar, "lean": args.lean, "within_bar": args.within_bar,
+                "min_tasks_within": args.min_tasks_within, "priors": PRIORS}
+    return {"title": args.title, "decision": decision, "settings": settings, "options": rows, "comparisons": compared,
+            "ratios": ratios, "guardrails": guardrail_flags(args.guardrail or [], compared, args.lean),
+            "shared_tasks": shared, "attempts_per_task": attempts, "notices": notices,
+            "runs": {name: [str(p) for p in paths] for name, paths in args.option}}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--option", action="append", type=parse_option, required=True,
+                        help="NAME=RUN_DIR[,RUN_DIR...]; give two or more")
+    parser.add_argument("--decide-on", choices=METRICS)
+    parser.add_argument("--guardrail", action="append", choices=METRICS)
+    parser.add_argument("--prefer-cheaper", action="store_true")
+    parser.add_argument("--margin", type=float, default=0.10)
+    parser.add_argument("--bar", type=float, default=0.95)
+    parser.add_argument("--lean", type=float, default=0.80)
+    parser.add_argument("--within-bar", type=float, default=0.80)
+    parser.add_argument("--min-tasks-within", type=int, default=10)
+    parser.add_argument("--out", required=True, help="for example relai/records/verdict/<date>-<slug>")
+    parser.add_argument("--title")
+    parser.add_argument("--png", action="store_true")
+    parser.add_argument("--relai-dir")
+    args = parser.parse_args()
+    if len(args.option) < 2 or len({n for n, _ in args.option}) < len(args.option):
+        print("error: give two or more options with different names", file=sys.stderr)
+        return 2
+    fractions = {"--margin": args.margin, "--bar": args.bar, "--lean": args.lean, "--within-bar": args.within_bar}
+    wrong = [f"{flag} {value}" for flag, value in fractions.items() if not 0 < value < 1]
+    if wrong or args.min_tasks_within < 1:
+        print("error: --margin, --bar, --lean and --within-bar are fractions between 0 and 1 (a 10-point margin is "
+              f"0.10), and --min-tasks-within is at least 1; got {', '.join(wrong) or args.min_tasks_within}",
+              file=sys.stderr)
+        return 2
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import summarize
+    except ImportError:
+        print("error: copy verdict.py into relai/bin/, beside summarize.py", file=sys.stderr)
+        return 2
+    relai_dir = summarize.relai_root(args.relai_dir)
+    summaries = {name: summarize.summarize(paths, relai_dir) for name, paths in args.option}
+    empty = [name for name, s in summaries.items() if not s["trials"]]
+    if empty:
+        print(f"error: no trials found for {', '.join(empty)}", file=sys.stderr)
+        return 2
+    report = build_report(args, summaries, summarize, relai_dir)
+    if report is None:
+        print("error: the options share no scored task, so nothing can be compared", file=sys.stderr)
+        return 2
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "verdict.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_markdown(out / "verdict.md", report)
+    write_card(out / "card.svg", report)
+    if args.png:
+        converter = shutil.which("rsvg-convert")
+        if converter:
+            converted = subprocess.run([converter, str(out / "card.svg"), "-o", str(out / "card.png")],
+                                       capture_output=True, text=True)
+            if converted.returncode:
+                print(f"note: rsvg-convert failed, so only card.svg was written: {converted.stderr.strip()}")
+        else:
+            print("note: rsvg-convert is not installed; card.svg was written without card.png")
+    print(report["decision"]["headline"])
+    print(f"Wrote {out / 'verdict.md'}, {out / 'verdict.json'} and {out / 'card.svg'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -498,8 +498,8 @@ Ratings are `low`, `medium`, `high` or `critical`. `Threatens` lists requirement
 
 Committed decision records, so teammates can see what was approved and reviewed:
 `eval/<date>-scenarios.md` and `eval/<date>-grader-preview.md` (eval builds), `reviews/` (fresh
-reviews of harnesses, proposed scenarios, tests, coding tasks and changes), `improve/` and
-`loop/` below. Keep them
+reviews of harnesses, proposed scenarios, tests, coding tasks and changes), `verdict/<date>-<slug>/`
+(`verdict.md`, `verdict.json` and `card.svg` from the `verdict` skill), `improve/` and `loop/` below. Keep them
 short and redacted like wiki excerpts: link to runs and traces rather than copying their content,
 and keep protected assessment contents out. Raw runs, candidates and scratch stay in `work/`.
 

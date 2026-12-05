@@ -103,7 +103,7 @@ invoked) is the choice of whoever builds the tests.
   unmatched cases and each side's scored/attempted counts.
 - **Observations, not verdicts.** `summarize.py` describes means and variability. A higher mean
   is not a win, an equal mean is not equivalence or absence of harm, and a stronger claim needs
-  its own justified method.
+  its own justified method, such as the `verdict` skill's for choosing between coding agents.
 - **Agreement.** The objective, guardrails, scope, budget, check-ins and delivery for improvement
   work: the user's existing instructions, an improvement agreement (`records/improve/plan.json`), or
   a loop contract (`records/loop/state.json`). The **objective** is the measure that must improve
@@ -195,7 +195,7 @@ generic infrastructure without a concrete need.
 | `evaluators/<id>/` | Criteria shared across tests | yes |
 | `setups/<id>/` | A team's setup for coding agents, laid out as in a repository root (the `coding-evals` skill) | yes |
 | `frozen.json` | Digests of frozen tests (written by `freeze.py`) | yes |
-| `records/` | Decision records teammates need: scenario tables and grader previews (`eval/`), fresh reviews (`reviews/`), the improvement agreement and lessons (`improve/`), the loop contract and iterations (`loop/`) | yes |
+| `records/` | Decision records teammates need: scenario tables and grader previews (`eval/`), fresh reviews (`reviews/`), the improvement agreement and lessons (`improve/`), the loop contract and iterations (`loop/`), decisions between coding agents (`verdict/`) | yes |
 | `.env` | Secret values | never |
 | `work/` | `runs/` (measurements of this checkout), `candidates/<name>/` (worktrees and runs of proposed changes, never mixed into `runs/`), `setups/<id>-<digest>/` (run copies of frozen coding tasks with a setup installed, built by `apply_setup.py`), `improve/state.json` (resume checkpoint), `judge-repos/` (read-only copies of task repositories the example judge reads), `controls/` (`controls.py` records, read by `freeze.py --require-controls`), `benchmarks/<id>/ledger.json`, scratch | never |
 

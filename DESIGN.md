@@ -5,7 +5,7 @@ This document records the current architecture and its rationale. The
 
 **Eval-driven improvement for AI agents.** Build evals first, then improve the agent against them.
 
-RELAI is a plugin-only framework: seven skills, a small set of shared checkers, and example scripts
+RELAI is a plugin-only framework: eight skills, a small set of shared checkers, and example scripts
 (a launcher, a judge, a trace triager, a native runner) that stay in the plugin until an
 integration chooses one, with no CLI and no backend. The user's coding agent builds and runs
 everything specific to the user's agent; the plugin fixes what results must look like and what
@@ -43,6 +43,7 @@ Project-owned copies have independent provenance and follow the template's
 | `improve` | Direct fixes with bounded evidence, regression checks, or measured improvement against an agreed objective | Improvement agreement, unless existing instructions cover it |
 | `loop` | discover → eval → improve as new evidence arrives, with agent-chosen experiments per iteration | One agreement covers delegated decisions; measurement changes are controlled |
 | `coding-evals` | Agent-neutral tasks from real sessions, pull requests and history, validated and frozen; a baseline of the team's agent, and comparisons of changes, setups or agents when asked | Uncovered scope and task choices, then check preview; what to compare and budget before the first paid run; approvals may be delegated |
+| `verdict` | A recommendation between two or more coding-agent options on the team's own coding-evals tasks, with a confidence per difference and the cost and time trade-off, or the trade-off alone when no rule was agreed | Options, deciding metric and guardrails, margin, task selection and effort, including what to do if inconclusive; coding-evals approvals as above |
 
 These skills are independent entrypoints, not mandatory stages. Existing instructions can supply
 or delegate approval; method references do not expand authorization. Examples are optional project
@@ -96,6 +97,8 @@ Each choice is listed with the reason for it:
 | The verifier trusts only what arrives with `tests/`, in a shared library adapted only with its guarantees kept and its tests rerun | A verifier that trusts workspace files can be defeated by an added `conftest.py`, pytest options in `pyproject.toml`, a symlinked `tests/`, a stale `.pyc`, a rewritten start marker, a hostile git config, a planted `reward.json` or a leftover process |
 | The verifier library checks only exact facts and knows no ecosystem; each task names its protected and restored files; what the agent did is judged by `safe-process` | Built-in file lists and command regexes for every ecosystem misfire on specific repositories, and parsing tool names favored the agents whose naming was anticipated |
 | Hooks only surface existing guarantees: an edit to a frozen test asks first rather than being refused, and checker failures after an edit come back to the agent as context | Controlled repairs of frozen tests are legitimate; the guarantees must hold on hosts without hooks, so the rules stay in the template and the checkers |
+| A `verdict` skill on top of `coding-evals`, with its script copied into `relai/bin/` only when used; the decision rule and its settings come from the user, and without them the report shows the trade-off | "Which should we use?" needs a stated rule and a confidence that `summarize.py`'s observations do not give. Keeping the decision apart keeps `coding-evals` focused on measuring, and a fixed rule would weigh quality against cost for the user. The number of tasks is asked as a choice with options, unlike routine allocation, because it limits which claims the verdict can make |
+| The verdict's confidence comes from a hierarchical model over tasks, and "as good as" claims need about 10 tasks by default | Attempts on one task vary less than tasks do, so pooling attempts overstates confidence on few tasks; on 900 recorded trials, 3 tasks rarely separated current agents and wrongly called a trailing option "within 10 points" a third of the time |
 | A hang or broken test run caused by the agent's change scores 0 | Errors are left out of averages, so counting the agent's own breakage as an error would raise its solved rate |
 
 ## The loop
