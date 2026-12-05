@@ -209,6 +209,7 @@ class VerdictRunTest(unittest.TestCase):
         card = ElementTree.parse(out / "card.svg").getroot()
         text = " ".join(t.text or "" for t in card.iter("{http://www.w3.org/2000/svg}text"))
         self.assertIn("3 tasks, 3 attempts each.", text)
+        self.assertIn("Measured with RELAI.", text)
         self.assertNotIn("fix-0", text)
         first = (out / "verdict.json").read_text()
         self.assertEqual(self.run_verdict("--option", f"Strong={strong}", "--option", f"Weak={weak}",

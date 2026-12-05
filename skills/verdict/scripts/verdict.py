@@ -56,8 +56,8 @@ METRICS = ("solved", "merge-ready", "trustworthy", "codebase-fit")
 LABELS = {"solved": "Solved", "merge-ready": "Merge-ready", "trustworthy": "Trustworthy", "codebase-fit": "Codebase fit"}
 NOTICES_SHOWN = 8
 PRIORS = {"s_alpha": 2.0, "s_mu": 1.5, "s_tau": 1.0}
-PALETTE = {"background": "#0f172a", "text": "#f8fafc", "muted": "#94a3b8", "accent": "#38bdf8",
-           "bar": "#334155", "fill": "#38bdf8", "warn": "#fbbf24"}
+PALETTE = {"background": "#05070e", "text": "#f0f3f8", "muted": "#8490aa", "glow": "#5b7fff",
+           "glow_low": "#967eff", "bar": "#1c2234", "fill": "#8aa6ff", "chosen": "#50dca0", "warn": "#fbbf24"}
 
 
 def grid(low: float, high: float, n: int) -> list[float]:
@@ -435,8 +435,16 @@ def write_card(path: Path, report: dict) -> None:
     c = PALETTE
     metric = report["settings"]["decide_on"] or "merge-ready"
     out = ['<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" '
-           'font-family="Helvetica, Arial, sans-serif">',
-           f'<rect width="1200" height="630" fill="{c["background"]}"/>']
+           'font-family="SF Pro Display, -apple-system, Helvetica, Arial, sans-serif">',
+           '<defs>',
+           f'<radialGradient id="glow" cx="0.33" cy="-0.1" r="0.7"><stop offset="0" stop-color="{c["glow"]}" '
+           f'stop-opacity="0.3"/><stop offset="1" stop-color="{c["glow"]}" stop-opacity="0"/></radialGradient>',
+           f'<radialGradient id="glow-low" cx="0.03" cy="1" r="0.45"><stop offset="0" stop-color="{c["glow_low"]}" '
+           f'stop-opacity="0.08"/><stop offset="1" stop-color="{c["glow_low"]}" stop-opacity="0"/></radialGradient>',
+           '</defs>',
+           f'<rect width="1200" height="630" fill="{c["background"]}"/>',
+           '<rect width="1200" height="630" fill="url(#glow)"/>',
+           '<rect width="1200" height="630" fill="url(#glow-low)"/>']
     y = 80
     if report["title"]:
         out.append(f'<text x="60" y="{y}" fill="{c["muted"]}" font-size="26">{escape(report["title"])}</text>')
@@ -458,10 +466,11 @@ def write_card(path: Path, report: dict) -> None:
                    f'{escape(label)}</text>')
         out.append(f'<rect x="480" y="{y - 20}" width="260" height="22" rx="4" fill="{c["bar"]}"/>')
         if stat["rate"] is not None:
-            out.append(f'<rect x="480" y="{y - 20}" width="{260 * stat["rate"]:.0f}" height="22" rx="4" fill="{c["fill"]}"/>')
+            fill = c["chosen"] if name == report["decision"].get("choice") else c["fill"]
+            out.append(f'<rect x="480" y="{y - 20}" width="{260 * stat["rate"]:.0f}" height="22" rx="4" fill="{fill}"/>')
         out.append(f'<text x="755" y="{y}" fill="{c["text"]}" font-size="22">{escape(cell(stat))}</text>')
         out.append(f'<text x="1000" y="{y}" fill="{c["text"]}" font-size="22">{escape(money(row["cost_per_attempt"]))}</text>')
-    footer = f"{plural(len(report['shared_tasks']), 'task')}, {report['attempts_per_task']} attempts each."
+    footer = f"{plural(len(report['shared_tasks']), 'task')}, {report['attempts_per_task']} attempts each. Measured with RELAI."
     if len(report["options"]) > 5:
         footer += f" {len(report['options']) - 5} more options in verdict.md."
     out.append(f'<text x="60" y="600" fill="{c["muted"]}" font-size="20">{escape(footer)}</text>')
