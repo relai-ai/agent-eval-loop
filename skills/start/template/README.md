@@ -418,20 +418,11 @@ RELAI is something the user steers, not a black box.
 ### Resources and expectations
 
 Reuse the request and covering agreement to establish the objective, guardrails, authorized scope
-and resource allowance. An ordinary improvement request defaults to pursuing a verified improvement
-within current authorization, keeping the incumbent when improvement is not established. Clarify
-uncovered intent or required spending authorization before dependent work; use the
-[interaction guidance](#working-with-the-user) for questions. Further resources require new
-authorization; whether more might become available later need not be settled at intake.
-
-Within those boundaries, the coding agent owns the experimental plan: allocating resources among
-analysis, candidate attempts and confirmation, choosing candidate count, cases, batching,
-repetitions, targeted or broader evaluation, concurrency within the confirmed maximum, and
-sequence. Explain provisional choices and their rationale, then adapt them to evidence and
-remaining resources. Routine allocation is not an approval checkpoint or a menu of methods for the
-user to enable or disable. Record these choices as agent decisions rather than user requirements.
-Candidate estimates and unsuccessful attempts inform reassessment; they do not establish an
-additional fixed stopping quota.
+and resource allowance. Clarify uncovered intent or required spending authorization before
+dependent work; use the [interaction guidance](#working-with-the-user) for questions. Further
+resources require new authorization; whether more might become available later need not be
+settled at intake. How the coding agent plans experiments within an improvement agreement is in
+the `improve` skill.
 
 Honor explicit user restrictions on methods, counts, check-ins or delivery. Ask when work requires
 an unresolved user preference, an uncovered action or a change to objectives, scope, constraints or

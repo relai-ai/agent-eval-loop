@@ -45,8 +45,7 @@ request, `decisions.md` or an agreement already settles.
 5. **Measurement effort.** The number of tasks and attempts, and what happens if the result is
    inconclusive, with the choices, evidence and recommendation in
    [method](references/method.md), *Measurement effort to offer*, and the cost of each choice.
-   For a decision the number of tasks limits which claims are possible, so it is the user's
-   choice here, unlike the routine allocation in `relai/README.md` (*Resources and expectations*).
+   The number of tasks limits which claims are possible, so it is the user's choice.
 
 Record the answers in `decisions.md` before the runs: fixing the rule after seeing results would
 let the results choose it.
