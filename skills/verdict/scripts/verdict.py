@@ -4,7 +4,7 @@
 Usage:
   python3 relai/bin/verdict.py --option NAME=RUN_DIR[,RUN_DIR...] --option NAME=RUN_DIR [...]
       [--decide-on METRIC] [--guardrail METRIC ...] [--prefer-cheaper]
-      [--margin 0.10] [--bar 0.95] [--lean 0.80] [--within-bar 0.80] [--min-tasks-within 10]
+      [--margin 0.10] [--bar 0.95] [--lean 0.80] [--min-tasks-within 10]
       --out DIR [--title TEXT] [--png] [--relai-dir DIR]
 
 Copy this file into relai/bin/, beside summarize.py: it reads every run with summarize.py, so
@@ -25,7 +25,7 @@ The headline follows a rule only when --decide-on names the metric the user deci
 name is recorded as decision.rule:
   1. "cheaper and within margin": with --prefer-cheaper, cost recorded for every attempt of both
      options and at least --min-tasks-within compared tasks, the cheapest option whose confidence
-     of being within --margin of the leader reaches --within-bar;
+     of being within --margin of the leader reaches --lean;
   2. "clear": the leader, when its confidence against every other compared option reaches --bar;
   3. "leaning": when its lowest confidence against another option reaches --lean;
   4. "too close": otherwise;
@@ -316,7 +316,7 @@ def decide(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dict:
         missing = [n for n in [top] + [p["other"] for p in pairs] if not cost_complete(rows[n])]
         cheaper = [p for p in pairs if cost_complete(rows[top]) and cost_complete(rows[p["other"]])
                    and rows[p["other"]]["cost_per_attempt"] < rows[top]["cost_per_attempt"]
-                   and p["within_margin"] >= args.within_bar]
+                   and p["within_margin"] >= args.lean]
         enough = [p for p in cheaper if p["tasks"] >= args.min_tasks_within]
         if missing:
             notes.append("The cheaper-option rule was not applied: cost is not recorded for every attempt of "
@@ -414,8 +414,8 @@ def write_markdown(path: Path, report: dict) -> None:
     rule = f"decided on {s['decide_on']}" if s["decide_on"] else "no decision metric (trade-off only)"
     lines += ["", f"Settings: {rule}; guardrails: {', '.join(s['guardrails']) or 'none'}; "
               f"cheaper option preferred when within margin: {'yes' if s['prefer_cheaper'] else 'no'}; margin "
-              f"{s['margin'] * 100:.0f} points; clear at {s['bar'] * 100:.0f}%, leaning at {s['lean'] * 100:.0f}%; "
-              f"within margin at {s['within_bar'] * 100:.0f}% with at least {s['min_tasks_within']} tasks.", ""]
+              f"{s['margin'] * 100:.0f} points; clear at {s['bar'] * 100:.0f}%, leaning and within margin at "
+              f"{s['lean'] * 100:.0f}%; within margin needs at least {s['min_tasks_within']} compared tasks.", ""]
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -528,7 +528,7 @@ def build_report(args, summaries: dict, summarize, relai_dir: Path) -> dict | No
                                                      for n in names if n != best}}
     decision = decide(args, rows, compared, len(shared), attempts)
     settings = {"decide_on": args.decide_on, "guardrails": args.guardrail or [], "prefer_cheaper": args.prefer_cheaper,
-                "margin": args.margin, "bar": args.bar, "lean": args.lean, "within_bar": args.within_bar,
+                "margin": args.margin, "bar": args.bar, "lean": args.lean,
                 "min_tasks_within": args.min_tasks_within, "priors": PRIORS}
     return {"title": args.title, "decision": decision, "settings": settings, "options": rows, "comparisons": compared,
             "ratios": ratios, "guardrails": guardrail_flags(args.guardrail or [], compared, args.lean),
@@ -546,7 +546,6 @@ def main() -> int:
     parser.add_argument("--margin", type=float, default=0.10)
     parser.add_argument("--bar", type=float, default=0.95)
     parser.add_argument("--lean", type=float, default=0.80)
-    parser.add_argument("--within-bar", type=float, default=0.80)
     parser.add_argument("--min-tasks-within", type=int, default=10)
     parser.add_argument("--out", required=True, help="for example relai/records/verdict/<date>-<slug>")
     parser.add_argument("--title")
@@ -556,10 +555,10 @@ def main() -> int:
     if len(args.option) < 2 or len({n for n, _ in args.option}) < len(args.option):
         print("error: give two or more options with different names", file=sys.stderr)
         return 2
-    fractions = {"--margin": args.margin, "--bar": args.bar, "--lean": args.lean, "--within-bar": args.within_bar}
+    fractions = {"--margin": args.margin, "--bar": args.bar, "--lean": args.lean}
     wrong = [f"{flag} {value}" for flag, value in fractions.items() if not 0 < value < 1]
     if wrong or args.min_tasks_within < 1:
-        print("error: --margin, --bar, --lean and --within-bar are fractions between 0 and 1 (a 10-point margin is "
+        print("error: --margin, --bar and --lean are fractions between 0 and 1 (a 10-point margin is "
               f"0.10), and --min-tasks-within is at least 1; got {', '.join(wrong) or args.min_tasks_within}",
               file=sys.stderr)
         return 2

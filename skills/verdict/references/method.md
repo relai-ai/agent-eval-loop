@@ -14,25 +14,9 @@ the leader's advantage varies from task to task around a typical advantage. The 
 
 Repeated attempts on one task count for less than new tasks, because the model separates
 variation between tasks from variation between attempts. The priors are weakly informative and
-fixed in the script, so the same runs always give the same numbers.
-
-The model was checked on the 900 recorded trials of the [RELAI coding-agent evaluation
-suite](https://arxiv.org/abs/2612.02506) (50 tasks from 20 public repositories, six coding
-agents, three attempts each). Task subsets were drawn from each half of the repositories in
-turn, using the script's priors, and the stated confidence was compared with how often the
-subset's leader also led across all tasks of its half:
-
-| Tasks | Comparisons with a 95% call | Calls that were right | "Within 10 points" stated at 80% when the leader was really over 10 points ahead |
-| --- | --- | --- | --- |
-| 3 | 2% | 90% to 95% | 33% to 41% |
-| 6 | 7% to 9% | 96% to 98% | 19% to 25% |
-| 10 | 10% to 13% | 98% to 99% | 7% to 16% |
-| 15 | 13% to 20% | almost all | 3% to 7% |
-
-Among those agents most gaps were under 10 points, so "too close to call" was the common correct
-answer. Between-task variation was two to five times the variation between attempts of one task,
-and over half the tasks gave both options the same result. Cost and time differences were
-clear on 3 tasks.
+fixed in the script, so the same runs always give the same numbers. Every confidence and interval
+in a verdict comes from the user's own runs; the numbers in the tables below only describe what
+each choice can support before running.
 
 ## Measurement effort to offer
 
@@ -52,10 +36,8 @@ For an inconclusive result, offer:
 1. **Report it** with what limited it and what more evidence could show (the default).
 2. **An extension agreed now**, used only if the first result is not a clear call (rule `leaning`
    or `too close`): a named number of extra tasks (for example 5 at a time, up to a total) and
-   its cost cap. Extending after
-   seeing results makes a wrong call slightly more likely (in the check above, extending 3 to 6
-   to 9 tasks was right 93% to 97% of the time at a 95% bar; 5 to 10 to 15 was right 97% to
-   98%), so the report says the tasks were extended and when.
+   its cost cap. Extending after seeing results makes a wrong call slightly more likely, so the
+   report says the tasks were extended and when.
 3. **Pause and ask** with the result in hand.
 
 An extension adds the same new tasks for every option, built and frozen like the first ones,
@@ -72,8 +54,7 @@ Each setting is a `verdict.py` option, recorded in `decisions.md` before the run
 | `--prefer-cheaper` | off | When a cheaper option is within the margin of the leader, choose it |
 | `--margin` | 0.10 | The difference in rate the user would act on, as a fraction (0.10 is 10 points). A wider margin makes "as good as" easier to reach and less strict |
 | `--bar` | 0.95 | Confidence for a clear call. Lower bars give more calls and more wrong ones |
-| `--lean` | 0.80 | Confidence for "leaning" and for guardrail notices |
-| `--within-bar` | 0.80 | Confidence that a cheaper option is within the margin |
+| `--lean` | 0.80 | Confidence for "leaning", for guardrail notices and for a cheaper option being within the margin |
 | `--min-tasks-within` | 10 | Fewest compared tasks for an "as good as" claim |
 
 The script applies the rule in its docstring and records its name in `verdict.json`

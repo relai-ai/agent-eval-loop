@@ -44,7 +44,7 @@ max_score = 1.0
 
 def settings(**overrides) -> argparse.Namespace:
     values = {"decide_on": "merge-ready", "guardrail": [], "prefer_cheaper": False, "margin": 0.10, "bar": 0.95,
-              "lean": 0.80, "within_bar": 0.80, "min_tasks_within": 10}
+              "lean": 0.80, "min_tasks_within": 10}
     values.update(overrides)
     return argparse.Namespace(**values)
 
