@@ -70,6 +70,20 @@ class DescriptiveSummaryTest(unittest.TestCase):
         self.assertAlmostEqual(usage['cost_usd'], 0.03)
         self.assertIn('Judge usage: 2 call(s), $0.0300', result.stdout)
 
+    def test_judge_panel_spend_counts_members_not_the_combined_result(self):
+        job = self.run_data('run', [1.0])
+        judges = next(job.glob('*/judges'))
+        (judges / 'explains.json').write_text(json.dumps({'score': 1, 'cost_usd': 0.05, 'panel': {}}))
+        (judges / 'explains.attempts.jsonl').unlink(missing_ok=True)
+        for name, cost in (('a', 0.02), ('b', 0.03)):
+            (judges / 'panel' / name).mkdir(parents=True)
+            (judges / 'panel' / name / 'explains.json').write_text(json.dumps({'score': 1, 'cost_usd': cost}))
+        out = self.repo.root / 's.json'
+        self.repo.run('summarize.py', str(job), '--json', str(out))
+        usage = json.loads(out.read_text())['run']['judge_usage']
+        self.assertEqual((usage['calls'], usage['cost_reported']), (2, 2))
+        self.assertAlmostEqual(usage['cost_usd'], 0.05)
+
     def test_candidate_worktree_under_relai_work_pairs_with_the_baseline(self):
         self.assertEqual(self.repo.run('freeze.py', str(self.task)).returncode, 0)
         worktree_relai = self.repo.relai / 'work/candidates/c1/relai'

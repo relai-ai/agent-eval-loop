@@ -328,7 +328,8 @@ they check a real outcome and can fail.
   For spend, count the history when present, otherwise the legacy latest result, never both.
   A judge panel (the example judge's `[judge.panel.<name>]`) keeps each member's result under
   `judges/panel/<name>/` and writes the combined result to `judges/<id>.json` with `panel` (each
-  member's scores), `refused_by` and `member_cost_usd`; count panel spend from the members' files.
+  member's scores), `refused_by` and `member_cost_usd`. `summarize.py` counts a panel's spend from the
+  members' files and skips the combined result, which only adds them up.
 - A low score is evidence about the agent. An error, a missing score, or a failed trial is not:
   report them apart, never as zeros.
 - A separate verifier sees only `tests/` and the files `task.toml` lists in `artifacts`, so list
