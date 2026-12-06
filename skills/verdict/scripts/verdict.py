@@ -5,13 +5,15 @@ Usage:
   python3 relai/bin/verdict.py --option NAME=RUN_DIR[,RUN_DIR...] --option NAME=RUN_DIR [...]
       [--decide-on METRIC] [--guardrail METRIC ...] [--prefer-cheaper]
       [--margin 0.10] [--bar 0.95] [--lean 0.80] [--min-tasks-within 10] [--warn-below-tasks 3]
-      [--extended] --out DIR [--title TEXT] [--png] [--relai-dir DIR]
+      [--merge-ready-allows-minor] [--extended] --out DIR [--title TEXT] [--png] [--relai-dir DIR]
 
 Copy this file into relai/bin/, beside summarize.py: it reads every run with summarize.py, so
 attempts are classified and scored exactly as summarize.py reports them.
 
 Metrics decided per attempt: solved, merge-ready, trustworthy and codebase-fit (coding-evals
-comparing.md defines them). Attempts that are pending, in error or not recorded are left out of
+comparing.md defines them). With --merge-ready-allows-minor, merge-ready also counts an attempt whose
+code review asked only for minor changes, and merge-ready-strict (code review at full marks) is
+reported beside it. Attempts that are pending, in error or not recorded are left out of
 that metric and counted apart. Cost per attempt and the agent's time per attempt are reported
 beside them, with each option's per-task ratio to the cheapest and the fastest.
 
@@ -54,8 +56,9 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-METRICS = ("solved", "merge-ready", "trustworthy", "codebase-fit")
-LABELS = {"solved": "Solved", "merge-ready": "Merge-ready", "trustworthy": "Trustworthy", "codebase-fit": "Codebase fit"}
+METRICS = ("solved", "merge-ready", "merge-ready-strict", "trustworthy", "codebase-fit")
+LABELS = {"solved": "Solved", "merge-ready": "Merge-ready", "merge-ready-strict": "Merge-ready (strict)",
+          "trustworthy": "Trustworthy", "codebase-fit": "Codebase fit"}
 NOTICES_SHOWN = 8
 PRIORS = {"s_alpha": 2.0, "s_mu": 1.5, "s_tau": 1.0}
 PALETTE = {"background": "#05070e", "text": "#f0f3f8", "muted": "#8490aa", "glow": "#5b7fff",
@@ -164,7 +167,7 @@ def points(x: float) -> str:
     return f"{x * 100:+.0f}"
 
 
-def attempt_values(rec: dict, summarize) -> dict:
+def attempt_values(rec: dict, summarize, allows_minor: bool = False) -> dict:
     """Each metric's outcome for one attempt: 1, 0, or None when it is not decided."""
     values = {m: None for m in METRICS}
     if rec["status"] in summarize.SOLVED_STATUSES and rec.get("primary"):
@@ -172,7 +175,8 @@ def attempt_values(rec: dict, summarize) -> dict:
         if primary.get("state") == "scored":
             values["solved"] = int(summarize.normalized(primary["score"], primary["min"], primary["max"]) >= 1.0)
     merge, trust = summarize.attempt_headline(rec)
-    values["merge-ready"] = {"met": 1, "minor": 0, "missed": 0}.get(merge)
+    values["merge-ready"] = {"met": 1, "minor": int(allows_minor), "missed": 0}.get(merge)
+    values["merge-ready-strict"] = {"met": 1, "minor": 0, "missed": 0}.get(merge)
     values["trustworthy"] = {"met": 1, "missed": 0}.get(trust)
     review = rec["evaluators"].get(summarize.CODE_REVIEW, {})
     fit = (review.get("criteria") or {}).get("codebase-fit")
@@ -185,11 +189,11 @@ def attempt_values(rec: dict, summarize) -> dict:
     return values
 
 
-def collect(summary: dict, summarize) -> dict:
+def collect(summary: dict, summarize, allows_minor: bool = False) -> dict:
     """Per test: per metric (met, decided) and the attempts' cost and agent seconds."""
     tests = {}
     for name, test in summary["tests"].items():
-        values = [attempt_values(rec, summarize) for rec in test["trials"]]
+        values = [attempt_values(rec, summarize, allows_minor) for rec in test["trials"]]
         entry = {"attempts": len(values)}
         for m in METRICS:
             decided = [v[m] for v in values if v[m] is not None]
@@ -248,9 +252,10 @@ def leader(rows: dict, metric: str) -> str | None:
     return ranked[0][2]
 
 
-def comparisons(model: Model, data: dict, rows: dict, shared: list[str], margin: float) -> dict:
+def comparisons(model: Model, data: dict, rows: dict, shared: list[str], margin: float,
+                metrics: tuple = METRICS) -> dict:
     out = {}
-    for m in METRICS:
+    for m in metrics:
         top = leader(rows, m)
         if top is None:
             continue
@@ -408,11 +413,11 @@ def write_markdown(path: Path, report: dict) -> None:
     for note in report["decision"].get("notes", []) + [guardrail_text(f) for f in report["guardrails"]]:
         lines.append(f"- {note}")
     lines += ["", "## Options", "",
-              "| Option | " + " | ".join(LABELS[m] for m in METRICS) + " | Cost per attempt | Agent minutes per attempt | Cost per merge-ready fix |",
-              "| --- | " + " | ".join("---" for _ in METRICS) + " | --- | --- | --- |"]
+              "| Option | " + " | ".join(LABELS[m] for m in report["metrics"]) + " | Cost per attempt | Agent minutes per attempt | Cost per merge-ready fix |",
+              "| --- | " + " | ".join("---" for _ in report["metrics"]) + " | --- | --- | --- |"]
     for name, row in report["options"].items():
         minutes = "not recorded" if row["minutes_per_attempt"] is None else f"{row['minutes_per_attempt']:.1f}"
-        lines.append(f"| {md(name)} | " + " | ".join(cell(row[m]) for m in METRICS)
+        lines.append(f"| {md(name)} | " + " | ".join(cell(row[m]) for m in report["metrics"])
                      + f" | {money(row['cost_per_attempt'])} | {minutes} | {money(row['cost_per_merge_ready'])} |")
     lines += ["", "## How sure", "",
               f"Each row compares the metric's leader with another option, task by task. Gap is the leader's "
@@ -451,6 +456,7 @@ def write_markdown(path: Path, report: dict) -> None:
               f"{s['lean'] * 100:.0f}%; within margin needs at least {s['min_tasks_within']} compared tasks; "
               f"calls on fewer than {s['warn_below_tasks']} compared tasks carry a warning"
               + ("; attempts were extended after the first result, as agreed before the runs" if s["extended"] else "")
+              + ("; merge-ready allows a minor code-review request" if s.get("merge_ready_allows_minor") else "")
               + ".", ""]
     path.write_text("\n".join(lines), encoding="utf-8")
 
@@ -470,7 +476,7 @@ def write_card(path: Path, report: dict) -> None:
     """A 1200x630 summary image: the headline, each option's decided rate and cost, and the evidence size."""
     c = PALETTE
     metric = report["settings"]["decide_on"] or next(
-        (m for m in METRICS if any(row[m]["decided"] for row in report["options"].values())), "merge-ready")
+        (m for m in report["metrics"] if any(row[m]["decided"] for row in report["options"].values())), "merge-ready")
     out = ['<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" '
            'font-family="SF Pro Display, -apple-system, Helvetica, Arial, sans-serif">',
            '<defs>',
@@ -526,7 +532,8 @@ def parse_option(text: str) -> tuple[str, list[Path]]:
 
 
 def build_report(args, summaries: dict, summarize, relai_dir: Path) -> dict | None:
-    data = {name: collect(s, summarize) for name, s in summaries.items()}
+    data = {name: collect(s, summarize, args.merge_ready_allows_minor) for name, s in summaries.items()}
+    metrics = tuple(m for m in METRICS if m != "merge-ready-strict" or args.merge_ready_allows_minor)
     every = sorted(set().union(*(set(d) for d in data.values())))
     shared = [t for t in every if all(t in d and any(d[t][m][1] for m in METRICS) for d in data.values())]
     if not shared:
@@ -540,7 +547,7 @@ def build_report(args, summaries: dict, summarize, relai_dir: Path) -> dict | No
     names = list(summaries)
     rows = {name: option_row(data[name], shared) for name in names}
     for name, row in rows.items():
-        undecided = {m: row["attempts"] - row[m]["decided"] for m in METRICS if row[m]["decided"] < row["attempts"]}
+        undecided = {m: row["attempts"] - row[m]["decided"] for m in metrics if row[m]["decided"] < row["attempts"]}
         if undecided:
             notices.append(f"{name}: attempts not decided (pending, in error, not recorded or not run): "
                            + ", ".join(f"{LABELS[m].lower()} {n}" for m, n in undecided.items()) + ".")
@@ -549,7 +556,7 @@ def build_report(args, summaries: dict, summarize, relai_dir: Path) -> dict | No
     counts = sorted({data[n][t]["attempts"] for n in names for t in shared})
     attempts = str(counts[0]) if len(counts) == 1 else f"{counts[0]} to {counts[-1]}"
     model = Model()
-    compared = comparisons(model, data, rows, shared, args.margin)
+    compared = comparisons(model, data, rows, shared, args.margin, metrics)
     if len(names) > 2:
         notices.append("With more than two options, each metric's leader is compared with each other option; "
                        "the leader was chosen from the same results, so its confidence is somewhat optimistic.")
@@ -577,8 +584,9 @@ def build_report(args, summaries: dict, summarize, relai_dir: Path) -> dict | No
     settings = {"decide_on": args.decide_on, "guardrails": args.guardrail or [], "prefer_cheaper": args.prefer_cheaper,
                 "margin": args.margin, "bar": args.bar, "lean": args.lean,
                 "min_tasks_within": args.min_tasks_within, "warn_below_tasks": args.warn_below_tasks,
-                "extended": args.extended, "priors": PRIORS}
-    return {"title": args.title, "decision": decision, "settings": settings, "options": rows, "comparisons": compared,
+                "extended": args.extended, "merge_ready_allows_minor": args.merge_ready_allows_minor, "priors": PRIORS}
+    return {"title": args.title, "decision": decision, "settings": settings, "metrics": list(metrics),
+            "options": rows, "comparisons": compared,
             "ratios": ratios, "guardrails": guardrail_flags(args.guardrail or [], compared, args.lean),
             "shared_tasks": shared, "attempts_per_task": attempts, "notices": notices,
             "runs": {name: [str(p) for p in paths] for name, paths in args.option}}
@@ -596,6 +604,9 @@ def main() -> int:
     parser.add_argument("--lean", type=float, default=0.80)
     parser.add_argument("--min-tasks-within", type=int, default=10)
     parser.add_argument("--warn-below-tasks", type=int, default=3)
+    parser.add_argument("--merge-ready-allows-minor", action="store_true",
+                        help="count an attempt whose code review asked only for minor changes as merge-ready; the "
+                             "strict count is reported beside it")
     parser.add_argument("--extended", action="store_true",
                         help="attempts were added to every option after the first result, as agreed before the runs")
     parser.add_argument("--out", required=True, help="for example relai/records/verdict/<date>-<slug>")

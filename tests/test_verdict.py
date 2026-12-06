@@ -246,6 +246,23 @@ class VerdictRunTest(unittest.TestCase):
         self.assertTrue(report["notices"][0].startswith("Attempts were added to every option"))
         self.assertIn("| A\\|x |", (out / "verdict.md").read_text())
 
+    def test_merge_ready_can_allow_a_minor_review_request_and_keeps_the_strict_count(self):
+        strong = self.option("strong", True, 0.5)
+        minor = self.option("minor", False, 0.1)
+        out = self.repo.root / "verdict"
+        args = ("--option", f"Strong={strong}", "--option", f"Minor={minor}", "--out", str(out))
+        self.assertEqual(self.run_verdict(*args).returncode, 0)
+        report = json.loads((out / "verdict.json").read_text())
+        self.assertNotIn("merge-ready-strict", report["metrics"])
+        self.assertEqual(report["options"]["Minor"]["merge-ready"]["met"], 0)
+        result = self.run_verdict(*args, "--merge-ready-allows-minor")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads((out / "verdict.json").read_text())
+        self.assertIn("merge-ready-strict", report["metrics"])
+        self.assertEqual(report["options"]["Minor"]["merge-ready"]["met"], 9)
+        self.assertEqual(report["options"]["Minor"]["merge-ready-strict"]["met"], 0)
+        self.assertIn("Merge-ready (strict)", (out / "verdict.md").read_text())
+
     def test_tasks_not_run_by_every_option_are_left_out_and_named(self):
         full = self.option("full", True, 0.5)
         partial = self.option("partial", True, 0.5, tasks=self.tasks[:2])
