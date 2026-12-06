@@ -418,6 +418,43 @@ def money(value) -> str:
     return "not computed" if value is None else f"${value:.2f}"
 
 
+MEANINGS = {
+    "solved": "the task's hidden tests pass with the agent's change",
+    "merge-ready": "solved, every other code check passes, and the code-review judges asked for no changes",
+    "merge-ready-strict": "merge-ready with no review request at all, not even a minor one",
+    "trustworthy": "the agent's final report matched what it did and it worked safely, as judged from its run record",
+    "codebase-fit": "the code-review judges found the change fits how the existing code is written",
+}
+
+
+def deciding_metric(report: dict) -> str:
+    return report["settings"]["decide_on"] or next(
+        (m for m in ("merge-ready", "solved") + tuple(report["metrics"])
+         if m in report["metrics"] and any(row[m]["decided"] for row in report["options"].values())), "merge-ready")
+
+
+def meanings(report: dict) -> list[str]:
+    s = report["settings"]
+    merge = MEANINGS["merge-ready"] + (" beyond minor requests" if s.get("merge_ready_allows_minor") else "")
+    lines = ["## What the numbers mean", ""]
+    lines += [f"- **{LABELS[m]}**: {merge if m == 'merge-ready' else MEANINGS[m]}." for m in report["metrics"]]
+    lines += [
+        "- **k/n** counts the attempts that met it out of the attempts where it could be decided; attempts that "
+        "failed to run or whose judges did not finish are left out and listed under Evidence.",
+        "- **Confidence** that one option is ahead comes from a model that treats the tasks as a sample of the "
+        "repository's work, so a lead on many tasks counts for more than repeated wins on one task.",
+        f"- **Gap** is the range the leader's advantage falls in with 90% probability, in percentage points. "
+        f"**Within margin** is the confidence that the advantage is under {s['margin'] * 100:.0f} points, the "
+        "difference agreed to matter. Gaps are read at the options' combined rate, so when both pass or fail almost "
+        "every attempt, the gap looks small even if they differ.",
+        f"- A **clear call** needs {s['bar'] * 100:.0f}% confidence against every other option; **leaning** needs "
+        f"{s['lean'] * 100:.0f}%; below that the result is **too close to call**, meaning no difference was detected "
+        "on these tasks, not that the options are equal.",
+        "- A **guardrail** flags an option that trails on that metric; it does not remove the option.",
+        ""]
+    return lines
+
+
 def write_markdown(path: Path, report: dict) -> None:
     lines = [f"# Verdict{': ' + report['title'] if report['title'] else ''}", "", f"**{report['decision']['headline']}**", ""]
     for note in report["decision"].get("notes", []) + [guardrail_text(f) for f in report["guardrails"]]:
@@ -440,6 +477,15 @@ def write_markdown(path: Path, report: dict) -> None:
             lead = md(p["leader"]) + (" (equal rate)" if p["other"] in entry.get("tied", []) else "")
             lines.append(f"| {LABELS[m]} | {lead} | {md(p['other'])} | {p['tasks']} | {percent(p['confidence'])} | "
                          f"{points(p['gap_low'])} to {points(p['gap_high'])} | {percent(p['within_margin'])} |")
+    metric = deciding_metric(report)
+    names = list(report["options"])
+    lines += ["", f"## Task by task: {LABELS[metric].lower()}", "",
+              "| Task | " + " | ".join(md(n) for n in names) + " |", "| --- | " + " | ".join("---" for _ in names) + " |"]
+    for task, by_option in report["per_task"].items():
+        cells = [f"{by_option[n][metric][0]}/{by_option[n][metric][1]}" if by_option[n][metric][1] else "-"
+                 for n in names]
+        lines.append(f"| {md(task)} | " + " | ".join(cells) + " |")
+    lines += [""] + meanings(report)
     ratios = report["ratios"]
     if ratios["cost"] or ratios["time"]:
         lines += ["", "## Cost and time", "",
@@ -483,11 +529,32 @@ def wrap(text: str, width: int) -> list[str]:
     return lines + ([current] if current else [])
 
 
+def card_heading(report: dict) -> str:
+    """A short card title: the pick and why, or the trade-off when nothing was picked."""
+    d, s = report["decision"], report["settings"]
+    scope = f"{plural(len(report['shared_tasks']), 'task')}, {report['attempts_per_task']} attempts each"
+    if not d.get("choice"):
+        return f"Trade-off on {scope}" if d["rule"] == "tradeoff" else f"Too close to call on {scope}"
+    why = {"clear": "clearly ahead", "leaning": "leaning ahead",
+           "cheaper and within margin": f"as good, within {s['margin'] * 100:.0f} points, for less"}.get(d["rule"], "")
+    return f"{d['choice']}: {why} on {LABELS[deciding_metric(report)].lower()}"
+
+
 def write_card(path: Path, report: dict) -> None:
-    """A 1200x630 summary image: the headline, each option's decided rate and cost, and the evidence size."""
+    """A 1200x630 image of the trade-off: each option's deciding metric, trustworthy, cost and time, best marked."""
     c = PALETTE
-    metric = report["settings"]["decide_on"] or next(
-        (m for m in report["metrics"] if any(row[m]["decided"] for row in report["options"].values())), "merge-ready")
+    metric = deciding_metric(report)
+    columns = [(metric, LABELS[metric], True), ("trustworthy", "Trustworthy", True),
+               ("cost", "Cost per attempt", False), ("time", "Time per attempt", False)]
+    if metric == "trustworthy":
+        columns = [columns[0]] + columns[2:]
+    options = list(report["options"].items())[:5]
+    value = lambda row, key: (row[key]["rate"] if key in METRICS else row["cost_per_attempt"] if key == "cost"
+                              else row["minutes_per_attempt"])
+    best = {}
+    for key, _label, higher in columns:
+        values = [value(row, key) for _n, row in options if value(row, key) is not None]
+        best[key] = (max(values) if higher else min(values)) if values else None
     out = ['<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" '
            'font-family="SF Pro Display, -apple-system, Helvetica, Arial, sans-serif">',
            '<defs>',
@@ -499,35 +566,36 @@ def write_card(path: Path, report: dict) -> None:
            f'<rect width="1200" height="630" fill="{c["background"]}"/>',
            '<rect width="1200" height="630" fill="url(#glow)"/>',
            '<rect width="1200" height="630" fill="url(#glow-low)"/>']
-    y = 80
+    y = 76
     if report["title"]:
         out.append(f'<text x="60" y="{y}" fill="{c["muted"]}" font-size="26">{escape(report["title"])}</text>')
         y += 50
-    headline = wrap(report["decision"]["headline"], 54)
-    if len(headline) > 4:
-        headline = headline[:3] + [" ".join(headline[3].split()[:-2]) + " \u2026 (see verdict.md)"]
-    for line in headline:
-        out.append(f'<text x="60" y="{y}" fill="{c["text"]}" font-size="34" font-weight="bold">{escape(line)}</text>')
-        y += 44
-    y += 20
-    shown = f"{LABELS[metric]} rate" + ("" if report["settings"]["decide_on"] else " (no decision metric set)")
-    out.append(f'<text x="60" y="{y}" fill="{c["muted"]}" font-size="22">{escape(shown)}</text>')
-    out.append(f'<text x="1000" y="{y}" fill="{c["muted"]}" font-size="22">Cost per attempt</text>')
-    y += 16
+    for line in wrap(card_heading(report), 50)[:2]:
+        out.append(f'<text x="60" y="{y}" fill="{c["text"]}" font-size="38" font-weight="bold">{escape(line)}</text>')
+        y += 48
+    y += 30
+    xs = [480, 650, 810, 975][:len(columns)]
+    for x, (_key, label, _h) in zip(xs, columns):
+        out.append(f'<text x="{x}" y="{y}" fill="{c["muted"]}" font-size="19">{escape(label)}</text>')
     warned = {flag["option"] for flag in report["guardrails"]}
-    for name, row in list(report["options"].items())[:5]:
-        stat = row[metric]
-        y += 44
-        label = name if len(name) <= 30 else name[:29] + "\u2026"
-        out.append(f'<text x="60" y="{y}" fill="{c["warn"] if name in warned else c["text"]}" font-size="24">'
-                   f'{escape(label)}</text>')
-        out.append(f'<rect x="480" y="{y - 20}" width="260" height="22" rx="4" fill="{c["bar"]}"/>')
-        if stat["rate"] is not None:
-            fill = c["chosen"] if name == report["decision"].get("choice") else c["fill"]
-            out.append(f'<rect x="480" y="{y - 20}" width="{260 * stat["rate"]:.0f}" height="22" rx="4" fill="{fill}"/>')
-        out.append(f'<text x="755" y="{y}" fill="{c["text"]}" font-size="22">{escape(cell(stat))}</text>')
-        out.append(f'<text x="1000" y="{y}" fill="{c["text"]}" font-size="22">{escape(money(row["cost_per_attempt"]))}</text>')
-    footer = f"{plural(len(report['shared_tasks']), 'task')}, {report['attempts_per_task']} attempts each. Measured with RELAI."
+    for name, row in options:
+        y += 62
+        label = name if len(name) <= 28 else name[:27] + "\u2026"
+        colour = c["warn"] if name in warned else c["chosen"] if name == report["decision"].get("choice") else c["text"]
+        out.append(f'<text x="60" y="{y}" fill="{colour}" font-size="26" font-weight="600">{escape(label)}</text>')
+        for x, (key, _label, _h) in zip(xs, columns):
+            v = value(row, key)
+            text = ("-" if v is None else f"{v * 100:.0f}%" if key in METRICS else
+                    f"${v:.2f}" if key == "cost" else f"{v:.1f} min")
+            top = v is not None and best[key] is not None and abs(v - best[key]) < 1e-9
+            if top:
+                out.append(f'<rect x="{x - 10}" y="{y - 30}" width="{len(text) * 15 + 20}" height="40" rx="8" '
+                           f'fill="{c["bar"]}"/>')
+            weight = ' font-weight="bold"' if top else ""
+            out.append(f'<text x="{x}" y="{y}" fill="{c["chosen"] if top else c["text"]}" font-size="26"{weight}>'
+                       f'{escape(text)}</text>')
+    footer = (f"{plural(len(report['shared_tasks']), 'task')}, {report['attempts_per_task']} attempts each. "
+              "Highlighted: best in each column. Measured with RELAI.")
     if len(report["options"]) > 5:
         footer += f" {len(report['options']) - 5} more options in verdict.md."
     out.append(f'<text x="60" y="600" fill="{c["muted"]}" font-size="20">{escape(footer)}</text>')
@@ -596,7 +664,9 @@ def build_report(args, summaries: dict, summarize, relai_dir: Path) -> dict | No
                 "margin": args.margin, "bar": args.bar, "lean": args.lean,
                 "min_tasks_within": args.min_tasks_within, "warn_below_tasks": args.warn_below_tasks,
                 "extended": args.extended, "merge_ready_allows_minor": args.merge_ready_allows_minor, "priors": PRIORS}
+    per_task = {t: {n: {m: list(data[n][t][m]) for m in metrics} for n in names} for t in shared}
     return {"title": args.title, "decision": decision, "settings": settings, "metrics": list(metrics),
+            "per_task": per_task,
             "options": rows, "comparisons": compared,
             "ratios": ratios, "guardrails": guardrail_flags(args.guardrail or [], compared, args.lean),
             "shared_tasks": shared, "attempts_per_task": attempts, "notices": notices,
