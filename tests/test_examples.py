@@ -177,7 +177,9 @@ class JudgeTest(unittest.TestCase):
         self.fake({"stop_reason": "end_turn", "content": [{"type": "text", "text": '{"score": 3, "feedback": "x"}'}]})
         self.assertIn("outside", self.judge.judge_one({"model": "synthetic"}, self.repo.relai, self.task, self.ev, trajectory([]), {})["error"])
         self.fake({"stop_reason": "refusal", "content": []})
-        self.assertIn("declined", self.judge.judge_one({"model": "synthetic"}, self.repo.relai, self.task, self.ev, trajectory([]), {})["error"])
+        refusal = self.judge.judge_one({"model": "synthetic"}, self.repo.relai, self.task, self.ev, trajectory([]), {})
+        self.assertIn("declined", refusal["error"])
+        self.assertTrue(refusal["refused"])
 
     def test_declared_levels_are_offered_and_enforced(self):
         ev = {**self.ev, "levels": [0.0, 0.5, 1.0]}
@@ -190,20 +192,23 @@ class JudgeTest(unittest.TestCase):
 
     def test_a_panel_combines_members_by_median_per_criterion(self):
         ev = {**self.ev, "criteria": ["tests-and-ci", "scope"], "levels": [0.0, 0.5, 1.0]}
-        member = lambda tests, scope, cost: {"score": min(tests, scope), "feedback": "f", "rubric_sha256": "r",
-                                             "cost_usd": cost, "criteria": {"tests-and-ci": {"score": tests, "feedback": "t"},
-                                                                            "scope": {"score": scope, "feedback": "s"}}}
+        member = lambda tests, scope, cost: {"score": min(tests, scope), "feedback": "f", "cost_usd": cost,
+                                             "criteria": {"tests-and-ci": {"score": tests, "feedback": "t"},
+                                                          "scope": {"score": scope, "feedback": "s"}}}
         got = {"a": member(1.0, 0.5, 0.1), "b": member(0.5, 1.0, 0.2), "c": member(1.0, 1.0, 0.3)}
-        entry = self.judge.combine(ev, got)
+        combine = lambda results, e=ev: self.judge.combine(self.task, e, results)
+        entry = combine(got)
         self.assertEqual({c: v["score"] for c, v in entry["criteria"].items()}, {"tests-and-ci": 1.0, "scope": 1.0})
         self.assertEqual(entry["score"], 1.0)
         self.assertAlmostEqual(entry["cost_usd"], 0.6)
         self.assertEqual(entry["panel"]["a"]["criteria"]["scope"], 0.5)
-        refused = self.judge.combine(ev, {**got, "c": {"error": "This content was flagged for possible risk"}})
+        refused = combine({**got, "c": {"error": "JudgeRefusal: the judge model refused", "refused": True}})
         self.assertEqual(refused["refused_by"], ["c"])
         self.assertEqual(refused["score"], 0.5, "two members left: the lower middle")
-        self.assertIn("pending", self.judge.combine(ev, {**got, "c": {"error": "HTTP 500"}}))
-        self.assertIn("pending", self.judge.combine(ev, {**got, "b": {"error": "refusal"}, "c": {"error": "refusal"}}))
+        self.assertIn("pending", combine({**got, "c": {"error": "URLError: Connection refused"}}))
+        self.assertIn("pending", combine({**got, "b": {"error": "x", "refused": True}, "c": {"error": "x", "refused": True}}))
+        added = {**ev, "criteria": ["tests-and-ci", "scope", "codebase-fit"]}
+        self.assertIn("pending", combine(got, added), "a member judged before a criterion was added is stale")
 
     def test_a_panel_judges_each_member_once_and_writes_the_combined_result(self):
         self.repo.write("relai/relai.toml", '[judge]\nmodel = "base"\n[judge.panel.low]\nmodel = "m-low"\n'

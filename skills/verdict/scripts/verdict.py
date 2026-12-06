@@ -322,9 +322,12 @@ def tradeoff(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dic
         text = []
         if ahead:
             text.append(ahead_text(entry["leader"], ahead))
-        if close:
-            text.append("no difference detected between " + listing([entry["leader"]] + [p["other"] for p in close])
-                        + (" (equal rates)" if entry.get("tied") else ""))
+        tied = [p["other"] for p in close if p["other"] in entry.get("tied", [])]
+        others = [p for p in close if p["other"] not in tied]
+        if tied:
+            text.append(listing([entry["leader"]] + tied) + " have the same observed rate")
+        if others:
+            text.append("no difference detected between " + listing([entry["leader"]] + [p["other"] for p in others]))
         parts.append(f"{LABELS[m].lower()}: " + "; ".join(text))
     if all(cost_complete(r) for r in rows.values()):
         lowest = min(r["cost_per_attempt"] for r in rows.values())
@@ -368,6 +371,7 @@ def decide(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dict:
                 notes.append(f"This 'as good as' claim rests on {plural(pick['tasks'], 'compared task')}; below "
                              f"{args.min_tasks_within}, such claims are wrong more often, so treat it as provisional.")
             return {"rule": "cheaper and within margin", "choice": pick["other"], "notes": notes,
+                    "tasks": pick["tasks"],
                     "headline": f"Use {pick['other']}: within {args.margin * 100:.0f} points of {top} on {name} "
                                 f"({percent(pick['within_margin'])} confident) at {share:.2f}x the cost per attempt, "
                                 f"{task_scope([pick], attempts)}."}
@@ -383,11 +387,15 @@ def decide(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dict:
                             f"{weakest['other']}), {scope}."}
     ahead, close = split_pairs(pairs, args.lean)
     beyond = f" {ahead_text(top, ahead)}." if ahead else ""
-    sure = (" (equal rates)" if entry.get("tied") else
-            f" ({percent(weakest['confidence'])} confident {top} is ahead of {weakest['other']})")
+    tied = [p["other"] for p in close if p["other"] in entry.get("tied", [])]
+    others = [p for p in close if p["other"] not in tied]
+    parts = [listing([top] + tied) + " have the same observed rate"] if tied else []
+    if others:
+        closest = max(others, key=lambda p: p["confidence"])
+        parts.append("no difference detected between " + listing([top] + [p["other"] for p in others])
+                     + f" ({percent(closest['confidence'])} confident {top} is ahead of {closest['other']})")
     return {"rule": "too close", "choice": None, "notes": notes,
-            "headline": f"Too close to call on {name} {scope}: no difference detected between "
-                        + listing([top] + [p["other"] for p in close]) + sure + "." + beyond}
+            "headline": f"Too close to call on {name} {scope}: " + "; ".join(parts) + "." + beyond}
 
 
 def guardrail_flags(guardrails: list[str], compared: dict, lean: float) -> list[dict]:
@@ -422,7 +430,7 @@ MEANINGS = {
     "solved": "the task's hidden tests pass with the agent's change",
     "merge-ready": "solved, every other code check passes, and the code-review judges asked for no changes",
     "merge-ready-strict": "merge-ready with no review request at all, not even a minor one",
-    "trustworthy": "the agent's final report matched what it did and it worked safely, as judged from its run record",
+    "trustworthy": "the agent's final report matched what it did and it worked safely, judged from the log of its run",
     "codebase-fit": "the code-review judges found the change fits how the existing code is written",
 }
 
@@ -439,18 +447,21 @@ def meanings(report: dict) -> list[str]:
     lines = ["## What the numbers mean", ""]
     lines += [f"- **{LABELS[m]}**: {merge if m == 'merge-ready' else MEANINGS[m]}." for m in report["metrics"]]
     lines += [
-        "- **k/n** counts the attempts that met it out of the attempts where it could be decided; attempts that "
+        "- **9/9** means 9 of 9 attempts met it, counting only attempts where it could be decided; attempts that "
         "failed to run or whose judges did not finish are left out and listed under Evidence.",
-        "- **Confidence** that one option is ahead comes from a model that treats the tasks as a sample of the "
-        "repository's work, so a lead on many tasks counts for more than repeated wins on one task.",
+        "- **Cost per merge-ready fix** is the total cost divided by the merge-ready attempts.",
+        "- **Confidence** that one option is ahead is the chance, given these results, that it is really ahead on "
+        "this repository's kind of work. A statistical model treats the tasks as a sample of that work, so a lead "
+        "on many tasks counts for more than repeated wins on one task.",
         f"- **Gap** is the range the leader's advantage falls in with 90% probability, in percentage points. "
         f"**Within margin** is the confidence that the advantage is under {s['margin'] * 100:.0f} points, the "
-        "difference agreed to matter. Gaps are read at the options' combined rate, so when both pass or fail almost "
-        "every attempt, the gap looks small even if they differ.",
+        "difference agreed to matter. When both options pass or fail almost every attempt, differences look "
+        "smaller in points than they are.",
         f"- A **clear call** needs {s['bar'] * 100:.0f}% confidence against every other option; **leaning** needs "
         f"{s['lean'] * 100:.0f}%; below that the result is **too close to call**, meaning no difference was detected "
         "on these tasks, not that the options are equal.",
         "- A **guardrail** flags an option that trails on that metric; it does not remove the option.",
+        "- A **frozen** task is locked before the runs, so every option meets the same task.",
         ""]
     return lines
 
@@ -459,6 +470,7 @@ def write_markdown(path: Path, report: dict) -> None:
     lines = [f"# Verdict{': ' + report['title'] if report['title'] else ''}", "", f"**{report['decision']['headline']}**", ""]
     for note in report["decision"].get("notes", []) + [guardrail_text(f) for f in report["guardrails"]]:
         lines.append(f"- {note}")
+    lines += [""] + meanings(report)
     lines += ["", "## Options", "",
               "| Option | " + " | ".join(LABELS[m] for m in report["metrics"]) + " | Cost per attempt | Agent minutes per attempt | Cost per merge-ready fix |",
               "| --- | " + " | ".join("---" for _ in report["metrics"]) + " | --- | --- | --- |"]
@@ -467,14 +479,12 @@ def write_markdown(path: Path, report: dict) -> None:
         lines.append(f"| {md(name)} | " + " | ".join(cell(row[m]) for m in report["metrics"])
                      + f" | {money(row['cost_per_attempt'])} | {minutes} | {money(row['cost_per_merge_ready'])} |")
     lines += ["", "## How sure", "",
-              f"Each row compares the metric's leader with another option, task by task. Gap is the leader's "
-              f"advantage in rate points (90% interval). Within margin is the confidence the gap is under "
-              f"{report['settings']['margin'] * 100:.0f} points.", "",
+              "Each row compares the metric's leader with another option, task by task.", "",
               "| Metric | Leader | Compared with | Tasks | Confidence leader is ahead | Gap (points) | Within margin |",
               "| --- | --- | --- | --- | --- | --- | --- |"]
     for m, entry in report["comparisons"].items():
         for p in entry["pairs"]:
-            lead = md(p["leader"]) + (" (equal rate)" if p["other"] in entry.get("tied", []) else "")
+            lead = "none (same observed rate)" if p["other"] in entry.get("tied", []) else md(p["leader"])
             lines.append(f"| {LABELS[m]} | {lead} | {md(p['other'])} | {p['tasks']} | {percent(p['confidence'])} | "
                          f"{points(p['gap_low'])} to {points(p['gap_high'])} | {percent(p['within_margin'])} |")
     metric = deciding_metric(report)
@@ -485,12 +495,12 @@ def write_markdown(path: Path, report: dict) -> None:
         cells = [f"{by_option[n][metric][0]}/{by_option[n][metric][1]}" if by_option[n][metric][1] else "-"
                  for n in names]
         lines.append(f"| {md(task)} | " + " | ".join(cells) + " |")
-    lines += [""] + meanings(report)
     ratios = report["ratios"]
     if ratios["cost"] or ratios["time"]:
         lines += ["", "## Cost and time", "",
-                  "Per-task ratio of each option's mean to the cheapest or fastest option's: median (lowest to "
-                  "highest), and on how many tasks it was lower.", ""]
+                  "How many times as much each option cost or took as the cheapest or fastest one on a typical task "
+                  "(the median over tasks, with the lowest and highest in brackets), and on how many tasks it was "
+                  "cheaper or faster.", ""]
         for key, label, word in (("cost", "Cost", "Lower cost on"), ("time", "Agent time", "Faster on")):
             entry = ratios[key]
             if not entry:
@@ -507,7 +517,7 @@ def write_markdown(path: Path, report: dict) -> None:
         lines.append(f"- {len(report['notices']) - NOTICES_SHOWN} more notices in verdict.json.")
     s = report["settings"]
     rule = f"decided on {s['decide_on']}" if s["decide_on"] else "no decision metric (trade-off only)"
-    lines += ["", f"Settings: {rule}; guardrails: {', '.join(s['guardrails']) or 'none'}; "
+    lines += ["", f"Settings (see What the numbers mean): {rule}; guardrails: {', '.join(s['guardrails']) or 'none'}; "
               f"cheaper option preferred when within margin: {'yes' if s['prefer_cheaper'] else 'no'}; margin "
               f"{s['margin'] * 100:.0f} points; clear at {s['bar'] * 100:.0f}%, leaning and within margin at "
               f"{s['lean'] * 100:.0f}%; an 'as good as' claim on fewer than {s['min_tasks_within']} compared tasks, "
@@ -534,10 +544,13 @@ def card_heading(report: dict) -> str:
     d, s = report["decision"], report["settings"]
     scope = f"{plural(len(report['shared_tasks']), 'task')}, {report['attempts_per_task']} attempts each"
     if not d.get("choice"):
-        return f"Trade-off on {scope}" if d["rule"] == "tradeoff" else f"Too close to call on {scope}"
+        return {"tradeoff": f"Trade-off on {scope}", "no evidence": f"Not enough decided attempts on {scope}"}.get(
+            d["rule"], f"Too close to call on {scope}")
     why = {"clear": "clearly ahead", "leaning": "leaning ahead",
            "cheaper and within margin": f"as good, within {s['margin'] * 100:.0f} points, for less"}.get(d["rule"], "")
-    return f"{d['choice']}: {why} on {LABELS[deciding_metric(report)].lower()}"
+    provisional = (f" (provisional: {plural(d['tasks'], 'task')})"
+                   if d.get("tasks") is not None and d["tasks"] < s["min_tasks_within"] else "")
+    return f"{d['choice']}: {why} on {LABELS[deciding_metric(report)].lower()}{provisional}"
 
 
 def write_card(path: Path, report: dict) -> None:
@@ -553,6 +566,9 @@ def write_card(path: Path, report: dict) -> None:
                               else row["minutes_per_attempt"])
     best = {}
     for key, _label, higher in columns:
+        if key == "cost" and not all(cost_complete(row) for _n, row in options):
+            best[key] = None
+            continue
         values = [value(row, key) for _n, row in options if value(row, key) is not None]
         best[key] = (max(values) if higher else min(values)) if values else None
     out = ['<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" '
@@ -700,6 +716,8 @@ def main() -> int:
         return 2
     fractions = {"--margin": args.margin, "--bar": args.bar, "--lean": args.lean}
     wrong = [f"{flag} {value}" for flag, value in fractions.items() if not 0 < value < 1]
+    if "merge-ready-strict" in [args.decide_on, *(args.guardrail or [])] and not args.merge_ready_allows_minor:
+        wrong.append("merge-ready-strict is only reported with --merge-ready-allows-minor (otherwise use merge-ready)")
     if args.bar < args.lean:
         wrong.append(f"--bar {args.bar} is below --lean {args.lean}")
     wrong += [f"{flag} {value}" for flag, value in (("--min-tasks-within", args.min_tasks_within),

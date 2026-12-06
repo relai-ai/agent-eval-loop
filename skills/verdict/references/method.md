@@ -3,33 +3,24 @@
 ## The model
 
 `verdict.py` compares two options task by task. For each task it counts the attempts that met a
-metric out of those decided, for both options. A hierarchical logistic model treats the tasks as
-a sample of the repository's work: each task has its own difficulty, shared by both options, and
-the leader's advantage varies from task to task around a typical advantage. The script reports:
+metric out of those decided, for both options. A statistical model (hierarchical logistic) treats
+the tasks as a sample of the repository's work: each task has its own difficulty, shared by both
+options, and the leader's advantage varies from task to task around a typical advantage. The
+script reports:
 
-- **Confidence the leader is ahead:** the posterior probability that the typical advantage is
-  above zero.
-- **Gap:** a 90% interval for the typical advantage, in rate points at the options' pooled rate.
+- **Confidence the leader is ahead:** the chance, given these results, that the leader is really
+  ahead on this repository's kind of work.
+- **Gap:** the range the typical advantage falls in with 90% probability, in percentage points.
 - **Within margin:** the probability that the leader's advantage is under the agreed margin.
 
 Repeated attempts on one task count for less than new tasks, because the model separates
 variation between tasks from variation between attempts. The priors are weakly informative and
 fixed in the script, so the same runs always give the same numbers. Every confidence and interval
-in a verdict comes from the user's own runs. The gap and within-margin are read at the options'
-pooled rate, so when both options pass or fail almost every attempt, the gap in points is small
-even if the options differ in how often they get there.
+in a verdict comes from the user's own runs. When both options pass or fail almost every attempt,
+differences look smaller in percentage points than they are.
 
 When the options differ by only a few points, even many tasks may leave the answer too close to
 call; that is a result, not a failure of the run.
-
-## Explaining the terms
-
-Users rarely know this plugin's terms. `verdict.py` writes plain meanings into every `verdict.md`
-under *What the numbers mean* (the metric definitions are its `MEANINGS`); use the same words when
-a question needs a term before any report exists, for example "merge-ready: the hidden tests pass,
-every other code check passes and the reviewing judges asked for no changes". Explain a setting
-by its practical effect, such as "with a 10-point margin, an option within 10 percentage points of
-the best counts as about as good".
 
 ## Measurement effort to offer
 
@@ -38,7 +29,7 @@ estimated cost per trial), recommending one for the decision and budget:
 
 | Choice | Tasks | What it can support |
 | --- | --- | --- |
-| Quick look | 3 to 5 | Cost and time; a quality call only when one option is far ahead, and often only "leaning". Usually "too close to call". No "as good as" claim |
+| Quick look | 3 to 5 | Cost and time; a quality call only when one option is far ahead, and often only "leaning". Usually "too close to call". An "as good as" claim only with a warning |
 | Standard | about 10 | Quality calls when the gap is large; moderate gaps often end as "leaning" |
 | Thorough | 15 to 20 | Moderate gaps, and "as good as" claims when the options really are close |
 
@@ -47,7 +38,8 @@ because results usually vary more between tasks than between attempts on one tas
 `--min-tasks-within` compared tasks an "as good as" claim is still made, with a warning that it is
 wrong more often.
 
-For a result that is not a clear call (rule `leaning` or `too close`), offer:
+For a result that is not a clear call (rule `leaning` or `too close`, or, in the trade-off run, no
+difference detected on the metric the team named), offer:
 
 1. **Report it** with what limited it, and recommend building more tasks with the coding-evals
    skill as the next step when more tasks could settle it (the default).
@@ -59,28 +51,29 @@ For a result that is not a clear call (rule `leaning` or `too close`), offer:
 
 ## Judges
 
-Judging was most of the cost and the slowest stage in practice, and estimates made before any
-judging were about ten times too low. Estimate the cost from a judge preview on recorded
-trials: its measured cost per attempt × attempts × options. Offer:
+Judging can cost more than the agents' trials. Estimate it from a grader preview on recorded trials
+before quoting it, since estimates made without one have run far low: the preview's measured cost
+per attempt × tasks × attempts per task × options. Offer:
 
-- **One judge**: cheapest; its model family matches one option's, which the report discloses.
+- **One judge**: cheapest. When its model family (models from one provider) matches an option's,
+  follow [comparing](../../coding-evals/references/comparing.md) (*The judge*).
 - **A panel** (the example judge's `[judge.panel.<name>]`, one member per family): each member
   costs about as much as one judge, so a panel of three costs about three times as much. Say how
   its scores combine (the median per criterion) and what happens when a member refuses.
 - **A panel for code review only**, one judge for the report and process judges: most of the
   disagreement between families was on code review, which decides merge-ready.
 
-Before merge-ready decides anything, run the code-review judges on the maintainers' own merged
-fixes ([calibration](../../coding-evals/references/calibration.md)). When they ask for changes on
-many merged fixes, a strict merge-ready mostly measures the judges: offer
+Before freezing, unless coding-evals [calibration](../../coding-evals/references/calibration.md)
+already checked it, run the code-review judge on each task's reference fix. When it asks for
+changes on many of them, a strict merge-ready mostly measures the judge: offer a rubric change, or
 `--merge-ready-allows-minor`, which counts a minor review request as merge-ready and reports the
-strict count beside it, or a rubric change before freezing. Judge with `--jobs` within the agreed
-concurrency; rerunning the judge resumes where it stopped.
+strict count beside it.
 
 ## Decision settings
 
-Each setting is a `verdict.py` option. Margin and bars are agreed before the runs; which metric
-decides and whether a cheaper option may win are chosen after the user sees the trade-off:
+Each setting is a `verdict.py` option. You agree the margin and bars with the user before the
+runs; the user chooses which metric decides and whether a cheaper option may win after seeing the
+trade-off, starting from what they said before the runs:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -97,15 +90,16 @@ decides and whether a cheaper option may win are chosen after the user sees the 
 
 The script applies the rule in its docstring and records its name in `verdict.json`
 (`decision.rule`). When the user's choice does not fit these settings (for example a cost cap, or
-time as the deciding measure), keep the trade-off run and state in the reading how the user's
-choice applies to it.
+time as the deciding measure), keep the trade-off run and state in your interpretation how the
+user's choice applies to it.
 
 ## Reading the results
 
 The report is `verdict.md` beside `verdict.json` and `card.svg`. Lead the chat summary with the
-trade-off, one line per option or per reading: what each option is best at, with its confidence,
-and what it costs per attempt and in time. Then the user's choice and the recommendation it leads
-to, then a short reading that someone who was not in the conversation can follow:
+trade-off, one line per option or per way of scoring the attempts: what each option is best at,
+with its confidence, and what it costs per attempt and in time. Then the user's choice and the
+recommendation it leads to, then a short interpretation that someone who was not in the
+conversation can follow:
 
 - Whether a lead is spread across tasks or comes from a few (the *Task by task* table).
 - What limits the result: the number of tasks, how they were selected, tasks or attempts left
@@ -113,12 +107,12 @@ to, then a short reading that someone who was not in the conversation can follow
   files that favor some agents, and possible contamination when a source repository is public.
 - What would change it: for example "about 10 more tasks would show whether the 8-point gap
   holds".
-- Sensitivity readings of the same attempts, when one input could drive the result: leave one
-  judge out and recompute; or recompute without a criterion that a single repository convention
-  drives (a changelog entry, a formatting rule). Report each as a second reading beside the first,
-  not as a correction.
+- Sensitivity checks, when one input could drive the result: score the same attempts again
+  leaving one judge out, to see whether one judge decides it, or without a criterion that a
+  single repository convention drives (a changelog entry, a formatting rule). Report each beside
+  the main result, not as a correction.
 
 Wording: state the task count and attempts with every confidence; write "no difference detected"
-rather than "equal" or "the same"; write "on this repository's tasks" rather than "a better
-model"; report a guardrail notice beside the headline it qualifies. Append the reading to
-`verdict.md` under *Reading*.
+rather than "equal", and "the same observed rate" only for identical counts; write "on this
+repository's tasks" rather than "a better model"; report a guardrail notice beside the headline it
+qualifies. Add your interpretation to `verdict.md` under *Reading*.

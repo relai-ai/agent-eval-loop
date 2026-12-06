@@ -326,10 +326,8 @@ they check a real outcome and can fail.
   without one comes from an unknown rubric version. The API example retains returned usage, cost and judging time on errors
   too. `judges/<id>.attempts.jsonl` preserves each attempt; `<id>.json` is its latest-result mirror.
   For spend, count the history when present, otherwise the legacy latest result, never both.
-  A judge panel (the example judge's `[judge.panel.<name>]`) keeps each member's result under
-  `judges/panel/<name>/` and writes the combined result to `judges/<id>.json` with `panel` (each
-  member's scores), `refused_by` and `member_cost_usd`. `summarize.py` counts a panel's spend from the
-  members' files and skips the combined result, which only adds them up.
+  `summarize.py` counts a judge panel's spend from `judges/panel/<name>/` and skips the combined
+  result.
 - A low score is evidence about the agent. An error, a missing score, or a failed trial is not:
   report them apart, never as zeros.
 - A separate verifier sees only `tests/` and the files `task.toml` lists in `artifacts`, so list

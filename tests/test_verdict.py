@@ -164,8 +164,9 @@ class DecisionRuleTest(unittest.TestCase):
         comparison["merge-ready"]["pairs"].sort(key=lambda p: p["confidence"])
         comparison["merge-ready"]["tied"] = ["C"]
         result = self.decide(settings(), comparison, {})
-        self.assertIn("no difference detected between A and C (equal rates)", result["headline"])
+        self.assertIn("A and C have the same observed rate", result["headline"])
         self.assertNotIn("confident A is ahead of C", result["headline"])
+        self.assertIn("A ahead of B", result["headline"])
 
     def test_options_clearly_behind_are_named_when_others_are_close(self):
         comparison = compared(("C", 0.5, 0.9), ("B", 0.99, 0.0))
@@ -302,6 +303,10 @@ class VerdictRunTest(unittest.TestCase):
         self.assertIn("a 10-point margin is 0.10", result.stderr)
         result = self.run_verdict("--option", f"A={job}", "--option", f"B={other}", "--bar", "0.7", "--out", out)
         self.assertIn("--bar 0.7 is below --lean 0.8", result.stderr)
+        result = self.run_verdict("--option", f"A={job}", "--option", f"B={other}", "--decide-on", "merge-ready-strict",
+                                  "--out", out)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("only reported with --merge-ready-allows-minor", result.stderr)
         result = self.run_verdict("--option", f"A={job}", "--option", f"B={job}", "--out", out)
         self.assertIn("the same run directory", result.stderr)
 

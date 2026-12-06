@@ -49,15 +49,10 @@ Data sent: the judge's inputs go to the configured provider. Only the values of 
 variables are replaced before sending; everything else, including any personal or customer data
 in the trajectory, is sent as recorded. Tell the user what goes where before the first paid call.
 
-A panel: when relai.toml has [judge.panel.<name>] tables, each member (the [judge] settings with its own
-table's keys over them, such as provider, model, effort, prices, base_url and api_key_env) judges every result
-into <trial>/judges/panel/<name>/<id>.json, kept and retried like a single judge's result. The script then writes
-<trial>/judges/<id>.json, the file summarize.py reads: each criterion's score is the median of the members'
-scores for it (the lower middle for an even count) and the evaluator's score is the lowest criterion; without
-criteria the score is the median. It records every member's scores under "panel", their feedback, and cost_usd
-as the members' total with member_cost_usd beside it. A member whose provider refused the content is left out
-while at least two members remain, and "refused_by" names it; any other member error leaves the result pending
-until a rerun judges it. Each member costs about as much as a single judge.
+A panel: [judge.panel.<name>] tables (each overriding [judge] keys) make every member judge each result into
+<trial>/judges/panel/<name>/<id>.json; judges/<id>.json then holds the median per criterion (the lower middle
+for an even count). A member the provider reports as refusing is left out while two remain; any other member
+error or stale member result leaves the panel pending until a rerun.
 
 relai.toml:
   [judge]
@@ -221,6 +216,10 @@ def priced_cost(usage: dict, prices: dict | None) -> float | None:
     return round(sum(n * prices.get(key, 0) for key, n in tokens.items()) / 1_000_000, 6)
 
 
+class JudgeRefusal(RuntimeError):
+    """The provider reported that the model refused to judge (a refusal field or stop reason, not an error text)."""
+
+
 def call_model_full(config: dict, relai_dir: Path, prompt: str, system: str = SYSTEM, schema: dict = SCHEMA,
                     name: str = "evaluation", response_metadata: dict | None = None,
                     messages: list | None = None) -> tuple[dict, str, dict]:
@@ -247,9 +246,10 @@ def call_model_full(config: dict, relai_dir: Path, prompt: str, system: str = SY
         if response_metadata is not None:
             response_metadata.update(model=data.get("model", model), usage=data.get("usage") or {},
                                      cost_usd=cost_of(data.get("usage"), config))
-        message = data["choices"][0]["message"]
-        if message.get("refusal"):
-            raise RuntimeError(f"the judge model refused: {message['refusal']}")
+        choice = data["choices"][0]
+        message = choice["message"]
+        if message.get("refusal") or choice.get("finish_reason") == "content_filter":
+            raise JudgeRefusal(f"the judge model refused: {message.get('refusal') or 'content filter'}")
         verdict = json.loads(message.get("content") or "{}")
         if body["response_format"]["type"] == "json_object":
             verdict = conforming(verdict, schema)
@@ -266,7 +266,7 @@ def call_model_full(config: dict, relai_dir: Path, prompt: str, system: str = SY
         response_metadata.update(model=data.get("model", model), usage=data.get("usage") or {},
                                  cost_usd=cost_of(data.get("usage"), config))
     if data.get("stop_reason") == "refusal":
-        raise RuntimeError("the judge model declined to grade this trajectory")
+        raise JudgeRefusal("the judge model declined to grade this trajectory")
     text = "".join(block.get("text", "") for block in data.get("content", []) if block.get("type") == "text")
     return json.loads(text or "{}"), data.get("model", model), data.get("usage") or {}
 
@@ -703,6 +703,8 @@ def judge_one(config: dict, relai_dir: Path, task: Path, ev: dict, trajectory: d
         if criteria:
             result["criteria"] = given
         return result
+    except JudgeRefusal as exc:
+        return {**metadata, "error": redact(f"{type(exc).__name__}: {exc}", secrets), "refused": True}
     except Exception as exc:
         return {**metadata, "error": redact(f"{type(exc).__name__}: {exc}", secrets)}
 
@@ -724,9 +726,6 @@ def write_result(out: Path, result: dict) -> None:
     out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
 
-REFUSAL_MARKERS = ("content_filter", "content policy", "flagged for possible", "declined", "refused", "refusal")
-
-
 def panel_members(config: dict) -> list[tuple[str | None, dict]]:
     """(name, settings) for each [judge.panel.<name>] member, or [(None, config)] for a single judge."""
     panel = config.get("panel") or {}
@@ -741,11 +740,16 @@ def lower_median(values: list) -> float:
     return ordered[(len(ordered) - 1) // 2]
 
 
-def combine(ev: dict, got: dict) -> dict:
+def combine(task: Path, ev: dict, got: dict) -> dict:
     """The panel result from each member's result for one evaluator, or {"pending": reason}."""
+    version = rubric_version(task, ev)
+    stale = {name: reason for name, result in got.items() if "error" not in result
+             and (reason := stale_reason(result, ev, version))}
+    if stale:
+        return {"pending": "; ".join(f"{name}: {reason}" for name, reason in stale.items())}
     errors = {name: str(result.get("error") or "no score") for name, result in got.items()
               if "error" in result or "score" not in result}
-    refused = [name for name, error in errors.items() if any(m in error.lower() for m in REFUSAL_MARKERS)]
+    refused = [name for name, result in got.items() if result.get("refused")]
     if errors and set(refused) == set(errors) and len(got) - len(refused) >= 2:
         got = {name: result for name, result in got.items() if name not in refused}
         errors = {}
@@ -941,7 +945,7 @@ def main() -> int:
                     continue
             except (OSError, ValueError):
                 pass
-        entry = combine(ev, {name: load_json(path) for name, path in files.items()})
+        entry = combine(task, ev, {name: load_json(path) for name, path in files.items()})
         if "pending" in entry:
             print(f"{trial_dir.name} {ev['id']}: panel pending, {entry['pending']}")
             pending += 1

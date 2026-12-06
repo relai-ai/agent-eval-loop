@@ -56,9 +56,7 @@ and update this file.
   is `sh -c "sleep infinity"`, and a shell that does not exec its last command (Debian's `dash`)
   leaves `sleep` as PID 1's child; on Modal (Harbor 0.28.0) PID 1 is `dumb-init` and `sleep` is
   its grandchild. The container stops when it dies. A verifier that stops leftover processes
-  must spare it: the coding-evals `test.sh` spares the children PID 1 started in its first half
-  second and their descendants, and stops everything else, including an agent's orphans, which
-  are re-parented to PID 1 itself.
+  must spare it, as the coding-evals `test.sh` does.
 - **`.harborignore` hides grader inputs.** Files it matches under `tests/` or `solution/` are
   left out of the upload and of the task checksum, so a grader can run without them and two
   different test trees can hash the same. `check_task.py` rejects it.
@@ -84,8 +82,6 @@ and update this file.
   file in and delete it in a later `RUN`. `check_task.py` warns about this syntax, and
   `--cloud` makes it an error. Observed with Harbor 0.28.0 on Modal: a JSON-form
   `COPY ["src/", "/app/"]` failed with "Bad pattern"; `check_task.py` flags that too.
-- **Modal needs Harbor's extra.** Observed with Harbor 0.28.0: `-e modal` needs `harbor[modal]`,
-  and `--ek app_name=<name>` names the Modal app, so its billing report can be read per app.
 - **`-p` takes one path.** Pass a directory of tasks and filter with `-i <glob>`, or list the
   tasks in a job config (`-c job.yaml`, repeatable; `harbor job schema` prints its schema). Directories
   that are not valid tasks are skipped without a message, and unknown `task.toml` keys are

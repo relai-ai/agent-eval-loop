@@ -30,7 +30,11 @@ while [ "$grown" = 1 ]; do
   for dir in /proc/[0-9]*; do
     p=${dir#/proc/}
     case "$boot" in *" $p "*) continue ;; esac
-    case "$boot" in *" $(field "$p" 2) "*) boot="$boot$p "; grown=1 ;; esac
+    case "$boot" in *" $(field "$p" 2) "*) ;; *) continue ;; esac
+    started=$(field "$p" 20)
+    [ -n "$started" ] && [ -n "$born" ] && [ $((started - born)) -le "$window" ] 2>/dev/null || continue
+    boot="$boot$p "
+    grown=1
   done
 done
 keep="$keep$boot"
