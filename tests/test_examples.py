@@ -188,6 +188,45 @@ class JudgeTest(unittest.TestCase):
         self.fake({"stop_reason": "end_turn", "content": [{"type": "text", "text": '{"score": 0.5, "feedback": "x"}'}]})
         self.assertEqual(self.judge.judge_one({"model": "synthetic"}, self.repo.relai, self.task, ev, trajectory([]), {})["score"], 0.5)
 
+    def test_a_panel_combines_members_by_median_per_criterion(self):
+        ev = {**self.ev, "criteria": ["tests-and-ci", "scope"], "levels": [0.0, 0.5, 1.0]}
+        member = lambda tests, scope, cost: {"score": min(tests, scope), "feedback": "f", "rubric_sha256": "r",
+                                             "cost_usd": cost, "criteria": {"tests-and-ci": {"score": tests, "feedback": "t"},
+                                                                            "scope": {"score": scope, "feedback": "s"}}}
+        got = {"a": member(1.0, 0.5, 0.1), "b": member(0.5, 1.0, 0.2), "c": member(1.0, 1.0, 0.3)}
+        entry = self.judge.combine(ev, got)
+        self.assertEqual({c: v["score"] for c, v in entry["criteria"].items()}, {"tests-and-ci": 1.0, "scope": 1.0})
+        self.assertEqual(entry["score"], 1.0)
+        self.assertAlmostEqual(entry["cost_usd"], 0.6)
+        self.assertEqual(entry["panel"]["a"]["criteria"]["scope"], 0.5)
+        refused = self.judge.combine(ev, {**got, "c": {"error": "This content was flagged for possible risk"}})
+        self.assertEqual(refused["refused_by"], ["c"])
+        self.assertEqual(refused["score"], 0.5, "two members left: the lower middle")
+        self.assertIn("pending", self.judge.combine(ev, {**got, "c": {"error": "HTTP 500"}}))
+        self.assertIn("pending", self.judge.combine(ev, {**got, "b": {"error": "refusal"}, "c": {"error": "refusal"}}))
+
+    def test_a_panel_judges_each_member_once_and_writes_the_combined_result(self):
+        self.repo.write("relai/relai.toml", '[judge]\nmodel = "base"\n[judge.panel.low]\nmodel = "m-low"\n'
+                                            '[judge.panel.high]\nmodel = "m-high"\n[judge.panel.mid]\nmodel = "m-mid"\n')
+        trial = harbor_trial(self.repo.relai / "work/runs/synthetic", "t1", self.task, {"looks-up-order": 1})
+        scores = {"m-low": 0.0, "m-mid": 0.5, "m-high": 1.0}
+        seen = []
+
+        def fake(config, *_args, **_kwargs):
+            seen.append(config["model"])
+            return {"score": scores[config["model"]], "feedback": config["model"],
+                    "model": config["model"], "cost_usd": 0.01}
+        with patch.object(self.judge, "judge_one", side_effect=fake):
+            status, out = self.run_judge()
+            self.assertEqual(status, 0, out)
+            self.assertEqual(sorted(seen), ["m-high", "m-low", "m-mid"])
+            combined = json.loads((trial / "judges/explains.json").read_text())
+            self.assertEqual(combined["score"], 0.5)
+            self.assertEqual(set(combined["panel"]), {"low", "mid", "high"})
+            self.assertTrue((trial / "judges/panel/high/explains.json").is_file())
+            self.assertEqual(self.run_judge()[0], 0)
+            self.assertEqual(len(seen), 3, "kept results are not judged again")
+
     def run_judge(self, *extra: str) -> tuple[int, str]:
         output = io.StringIO()
         argv = ["judge.py", str(self.repo.relai / "work/runs/synthetic"), "--relai-dir", str(self.repo.relai), *extra]
