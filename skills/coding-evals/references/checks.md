@@ -124,7 +124,10 @@ Four more paths reach the verifier's commands from outside the listed files:
   the tool reads under `restore` at any depth, with its ignore files: for example
   `**/rustfmt.toml` and `**/.rustfmt.toml`, `**/.prettierrc*` and `**/.prettierignore`,
   `**/.eslintrc*`, `**/eslint.config.*` and `**/.eslintignore`, `**/ruff.toml`, `**/.ruff.toml`
-  and `**/pyproject.toml`. A glob without `**/` matches only the repository root. Leave
+  and `**/pyproject.toml`. A glob without `**/` matches only the repository root, and one with `**/`
+  also matches installed dependencies such as `node_modules/` or `.venv/` in the workspace, which
+  the verifier then puts back to the start commit, deleting them, before every command; for files
+  that also appear there (`**/package.json`), list the tracked paths instead. Leave
   suppressions written in the source (`#[rustfmt::skip]`, `// eslint-disable`, `# noqa`) to
   `code-review`, which sees them in the diff. Try the shortcut during
   [validation](task-format.md#validation).

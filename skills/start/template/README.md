@@ -440,7 +440,8 @@ and the provider's rate limits; too many at once can exhaust its memory, disrupt
 and fail trials. Recommend a value from the machine's free memory, the measured footprint of one
 runner process, the rate limits and the time allowance, and explain the tradeoff between finishing
 sooner and those risks. The maximum covers everything running at once, across batches and judge
-runs. Start parallel runs so that you can stop all of them, including their remote work.
+runs. Start parallel runs so that you can stop all of them, including their remote work, and stop
+only the processes you started: another session on the machine may be running the same tools.
 
 Before substantial spending, use comparable records or an authorized pilot to assess feasibility.
 Explain when the allowance is likely to support only a narrower result, with estimates and their

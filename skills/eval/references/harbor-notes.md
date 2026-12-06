@@ -82,7 +82,10 @@ and update this file.
   Dockerfile with `RUN --mount=type=bind` failed with `ImageBuildError` before any trial ran.
   Heredocs, `COPY --chmod`/`--link` and a `# syntax=` directive are BuildKit-only too. Copy the
   file in and delete it in a later `RUN`. `check_task.py` warns about this syntax, and
-  `--cloud` makes it an error.
+  `--cloud` makes it an error. Observed with Harbor 0.28.0 on Modal: a JSON-form
+  `COPY ["src/", "/app/"]` failed with "Bad pattern"; `check_task.py` flags that too.
+- **Modal needs Harbor's extra.** Observed with Harbor 0.28.0: `-e modal` needs `harbor[modal]`,
+  and `--ek app_name=<name>` names the Modal app, so its billing report can be read per app.
 - **`-p` takes one path.** Pass a directory of tasks and filter with `-i <glob>`, or list the
   tasks in a job config (`-c job.yaml`, repeatable; `harbor job schema` prints its schema). Directories
   that are not valid tasks are skipped without a message, and unknown `task.toml` keys are
