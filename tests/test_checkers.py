@@ -855,6 +855,18 @@ class CloudBuildTest(Base):
             "FROM python:3.12-slim\nCOPY --chown=1000:1000 repo.bundle /tmp/\nRUN echo $((1<<3)) && rm /tmp/repo.bundle\n")
         self.assertNotIn("BuildKit", " ".join(self.check(task).errors))
 
+    def test_json_form_copy_is_an_error_for_cloud_builds_and_a_warning_otherwise(self):
+        task = self.repo.task()
+        (task / "environment" / "Dockerfile").write_text(
+            'FROM python:3.12-slim\nCOPY --chown=dev ["relai-setup/", "/app/"]\n')
+        self.assertIn("in JSON form", " ".join(self.check(task).errors))
+        module = self.checker()
+        report = module.Report()
+        module.check_static(task, self.repo.relai, report)
+        self.assertIn("in JSON form", " ".join(report.warnings))
+        (task / "environment" / "Dockerfile").write_text("FROM python:3.12-slim\nCOPY relai-setup/ /app/\n")
+        self.assertNotIn("JSON form", " ".join(self.check(task).errors))
+
     def test_build_arguments_pinned_platforms_and_local_registries_are_flagged(self):
         task = self.repo.task()
         cases = {"ARG BASE=python:3.12-slim\nFROM ${BASE}\n": "reads a build argument",

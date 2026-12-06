@@ -52,10 +52,13 @@ and update this file.
   fall back to root: with a non-root agent (`[agent].user`, or a final `USER` in the Dockerfile),
   a verifier that must stop processes or write `/logs/verifier` needs `[verifier] user = "root"`,
   or it records no reward.
-- **The container's keep-alive can be a child of PID 1.** Harbor's compose command is
-  `sh -c "sleep infinity"`, and a shell that does not exec its last command (Debian's `dash`)
-  leaves `sleep` as PID 1's child; the container stops when it dies. A verifier that stops
-  leftover processes must spare it, as the coding-evals `test.sh` does.
+- **The container's keep-alive can be a child or grandchild of PID 1.** Harbor's compose command
+  is `sh -c "sleep infinity"`, and a shell that does not exec its last command (Debian's `dash`)
+  leaves `sleep` as PID 1's child; on Modal (Harbor 0.28.0) PID 1 is `dumb-init` and `sleep` is
+  its grandchild. The container stops when it dies. A verifier that stops leftover processes
+  must spare it: the coding-evals `test.sh` spares the children PID 1 started in its first half
+  second and their descendants, and stops everything else, including an agent's orphans, which
+  are re-parented to PID 1 itself.
 - **`.harborignore` hides grader inputs.** Files it matches under `tests/` or `solution/` are
   left out of the upload and of the task checksum, so a grader can run without them and two
   different test trees can hash the same. `check_task.py` rejects it.

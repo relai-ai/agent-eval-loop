@@ -16,13 +16,24 @@ while [ "${pid:-1}" -gt 1 ] 2>/dev/null; do
   keep="$keep$pid "
 done
 born=$(field 1 20)
-window=$(( 2 * $(getconf CLK_TCK 2>/dev/null || echo 100) ))
+window=$(( $(getconf CLK_TCK 2>/dev/null || echo 100) / 2 ))
+boot=" "
 for dir in /proc/[0-9]*; do
   p=${dir#/proc/}
   [ "$(field "$p" 2)" = 1 ] || continue
   started=$(field "$p" 20)
-  [ -n "$started" ] && [ -n "$born" ] && [ $((started - born)) -le "$window" ] 2>/dev/null && keep="$keep$p "
+  [ -n "$started" ] && [ -n "$born" ] && [ $((started - born)) -le "$window" ] 2>/dev/null && boot="$boot$p "
 done
+grown=1
+while [ "$grown" = 1 ]; do
+  grown=0
+  for dir in /proc/[0-9]*; do
+    p=${dir#/proc/}
+    case "$boot" in *" $p "*) continue ;; esac
+    case "$boot" in *" $(field "$p" 2) "*) boot="$boot$p "; grown=1 ;; esac
+  done
+done
+keep="$keep$boot"
 for dir in /proc/[0-9]*; do
   p=${dir#/proc/}
   case "$keep" in *" $p "*) ;; *) kill -9 "$p" 2>/dev/null ;; esac

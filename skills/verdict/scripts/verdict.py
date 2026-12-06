@@ -556,7 +556,12 @@ def build_report(args, summaries: dict, summarize, relai_dir: Path) -> dict | No
     frozen = summarize.frozen_state(relai_dir).get("tests", {})
     for name in names:
         notices += [f"{name}: {w}" for w in summarize.frozen_warnings(relai_dir, summaries[name])
-                    + summarize.evidence_warnings(summaries[name])]
+                    + summarize.evidence_warnings(summaries[name])
+                    if summarize.DEFINITIONS_UNAVAILABLE not in w]
+        unrecorded = summaries[name].get("definitions_unavailable") or 0
+        if unrecorded:
+            notices.append(f"{name}: the runner did not record evaluator definitions for {unrecorded} attempt(s), "
+                           "so they were scored with the tasks' current task.toml (normal for Harbor runs).")
     for name in names[1:]:
         notices += [f"{names[0]} vs {name}: {w}" for w in
                     summarize.comparison_warnings(summaries[names[0]], summaries[name], frozen)]

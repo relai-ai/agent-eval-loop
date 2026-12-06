@@ -76,7 +76,8 @@ def harbor_controls(task: Path, folders: list[Path]) -> str | None:
         rewards = ((latest.get("verifier_result") or {}).get("rewards") or {})
         if started is None or started < changed:
             problems.append(f"the latest {agent} trial started before the test's files last changed "
-                            f"({changed:%Y-%m-%d %H:%M} UTC)")
+                            f"({changed:%Y-%m-%d %H:%M} UTC, by modification time: rewriting a file with the "
+                            "same content also counts); rerun the oracle and nop trials")
         elif latest.get("exception_info"):
             problems.append(f"the {agent} trial raised {(latest['exception_info'] or {}).get('exception_type')}")
         elif agent == "oracle":

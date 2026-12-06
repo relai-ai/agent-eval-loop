@@ -139,7 +139,9 @@ def install(dest: Path, workspace: Path, files: list[str]) -> str | None:
     user = last_user(dockerfile)
     chown = f"--chown={user} " if user else ""
     target_dir = str(params.get("workspace") or "/app").rstrip("/") + "/"
-    line = f"COPY {chown}{json.dumps([INSTALL_DIR + '/', target_dir])}\n"
+    sources = [INSTALL_DIR + "/", target_dir]
+    plain = not any(c.isspace() or c in "\"'[]" for c in "".join(sources))
+    line = f"COPY {chown}{' '.join(sources) if plain else json.dumps(sources)}\n"
     dockerfile_path.write_text(dockerfile + ("" if dockerfile.endswith("\n") else "\n") + line, encoding="utf-8")
     params["setup_files"] = files
     params_path.write_text(json.dumps(params, indent=1) + "\n", encoding="utf-8")

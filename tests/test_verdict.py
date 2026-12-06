@@ -222,6 +222,8 @@ class VerdictRunTest(unittest.TestCase):
         self.assertIsNone(report["options"]["Weak"]["cost_per_merge_ready"])
         self.assertEqual(report["ratios"]["cost"]["against"], "Weak")
         self.assertIn("on 3 tasks, 3 attempts each", report["decision"]["headline"])
+        definitions = [n for n in report["notices"] if "evaluator definitions" in n]
+        self.assertEqual(len(definitions), 2, definitions)
         self.assertIn("| Strong |", (out / "verdict.md").read_text())
         card = ElementTree.parse(out / "card.svg").getroot()
         text = " ".join(t.text or "" for t in card.iter("{http://www.w3.org/2000/svg}text"))
