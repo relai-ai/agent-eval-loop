@@ -25,9 +25,9 @@ task. "Within margin" is the probability that the leader's advantage is under --
 
 The headline follows a rule only when --decide-on names the metric the user decides on; its
 name is recorded as decision.rule:
-  1. "cheaper and within margin": with --prefer-cheaper, cost recorded for every attempt of both
-     options and at least --min-tasks-within compared tasks, the cheapest option whose confidence
-     of being within --margin of the leader reaches --lean;
+  1. "cheaper and within margin": with --prefer-cheaper and cost recorded for every attempt both
+     options were decided on, the cheapest option whose confidence of being within --margin of the
+     leader reaches --lean; below --min-tasks-within compared tasks it carries a warning;
   2. "clear": the leader, when its confidence against every other compared option reaches --bar;
   3. "leaning": when its lowest confidence against another option reaches --lean;
   4. "too close": otherwise, naming any option the leader is ahead of with --lean confidence;
@@ -199,6 +199,8 @@ def collect(summary: dict, summarize, allows_minor: bool = False) -> dict:
             decided = [v[m] for v in values if v[m] is not None]
             entry[m] = (sum(decided), len(decided))
         entry["costs"] = [v["cost"] for v in values if v["cost"] is not None]
+        entry["cost_on"] = {m: (sum(v[m] is not None and v["cost"] is not None for v in values),
+                                sum(v[m] is not None for v in values)) for m in METRICS}
         entry["seconds"] = [v["seconds"] for v in values if v["seconds"] is not None]
         tests[name] = entry
     return tests
@@ -216,6 +218,8 @@ def option_row(tests: dict, shared: list[str]) -> dict:
     row["attempts"] = attempts
     row["cost_per_attempt"] = statistics.fmean(costs) if costs else None
     row["cost_recorded"] = len(costs)
+    row["cost_coverage"] = {m: [sum(tests[t]["cost_on"][m][0] for t in shared),
+                                sum(tests[t]["cost_on"][m][1] for t in shared)] for m in METRICS}
     row["minutes_per_attempt"] = statistics.fmean(seconds) / 60 if seconds else None
     row["time_recorded"] = len(seconds)
     merge = row["merge-ready"]["met"]
@@ -240,8 +244,14 @@ def plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def cost_complete(row: dict) -> bool:
-    return row["cost_per_attempt"] is not None and row["cost_recorded"] == row["attempts"]
+def cost_complete(row: dict, metric: str = "solved") -> bool:
+    """Whether every attempt decided on the metric recorded its cost."""
+    recorded, decided = row["cost_coverage"][metric]
+    return row["cost_per_attempt"] is not None and decided > 0 and recorded == decided
+
+
+def listing(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def leader(rows: dict, metric: str) -> str | None:
@@ -270,7 +280,8 @@ def comparisons(model: Model, data: dict, rows: dict, shared: list[str], margin:
                 continue
             result = model.compare(counts, margin)
             pairs.append({"leader": top, "other": other, "tasks": len(counts), **result})
-        out[m] = {"leader": top, "pairs": sorted(pairs, key=lambda p: (p["confidence"], p["other"])),
+        tied = sorted(o for o in rows if o != top and rows[o][m]["rate"] == rows[top][m]["rate"])
+        out[m] = {"leader": top, "tied": tied, "pairs": sorted(pairs, key=lambda p: (p["confidence"], p["other"])),
                   "unmeasured": unmeasured}
     return out
 
@@ -312,8 +323,8 @@ def tradeoff(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dic
         if ahead:
             text.append(ahead_text(entry["leader"], ahead))
         if close:
-            text.append(f"no difference detected between {entry['leader']} and "
-                        + ", ".join(p["other"] for p in close))
+            text.append("no difference detected between " + listing([entry["leader"]] + [p["other"] for p in close])
+                        + (" (equal rates)" if entry.get("tied") else ""))
         parts.append(f"{LABELS[m].lower()}: " + "; ".join(text))
     if all(cost_complete(r) for r in rows.values()):
         lowest = min(r["cost_per_attempt"] for r in rows.values())
@@ -343,20 +354,19 @@ def decide(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dict:
     if entry["unmeasured"]:
         notes.append(f"Not compared on {name} (no decided attempts): {', '.join(entry['unmeasured'])}.")
     if args.prefer_cheaper:
-        missing = [n for n in [top] + [p["other"] for p in pairs] if not cost_complete(rows[n])]
-        cheaper = [p for p in pairs if cost_complete(rows[top]) and cost_complete(rows[p["other"]])
+        missing = [n for n in [top] + [p["other"] for p in pairs] if not cost_complete(rows[n], metric)]
+        cheaper = [p for p in pairs if cost_complete(rows[top], metric) and cost_complete(rows[p["other"]], metric)
                    and rows[p["other"]]["cost_per_attempt"] < rows[top]["cost_per_attempt"]
                    and p["within_margin"] >= args.lean]
-        enough = [p for p in cheaper if p["tasks"] >= args.min_tasks_within]
         if missing:
-            notes.append("The cheaper-option rule was not applied: cost is not recorded for every attempt of "
-                         + ", ".join(missing) + ".")
-        elif cheaper and not enough:
-            notes.append(f"An 'as good as' claim needs at least {args.min_tasks_within} compared tasks; with "
-                         f"{max(p['tasks'] for p in cheaper)} it is not made.")
-        elif enough:
-            pick = min(enough, key=lambda p: (rows[p["other"]]["cost_per_attempt"], p["other"]))
+            notes.append(f"The cheaper-option rule was not applied: cost is not recorded for every attempt decided "
+                         f"on {name} by " + listing(missing) + ".")
+        elif cheaper:
+            pick = min(cheaper, key=lambda p: (rows[p["other"]]["cost_per_attempt"], p["other"]))
             share = rows[pick["other"]]["cost_per_attempt"] / rows[top]["cost_per_attempt"]
+            if pick["tasks"] < args.min_tasks_within:
+                notes.append(f"This 'as good as' claim rests on {plural(pick['tasks'], 'compared task')}; below "
+                             f"{args.min_tasks_within}, such claims are wrong more often, so treat it as provisional.")
             return {"rule": "cheaper and within margin", "choice": pick["other"], "notes": notes,
                     "headline": f"Use {pick['other']}: within {args.margin * 100:.0f} points of {top} on {name} "
                                 f"({percent(pick['within_margin'])} confident) at {share:.2f}x the cost per attempt, "
@@ -373,11 +383,11 @@ def decide(args, rows: dict, compared: dict, tasks: int, attempts: str) -> dict:
                             f"{weakest['other']}), {scope}."}
     ahead, close = split_pairs(pairs, args.lean)
     beyond = f" {ahead_text(top, ahead)}." if ahead else ""
+    sure = (" (equal rates)" if entry.get("tied") else
+            f" ({percent(weakest['confidence'])} confident {top} is ahead of {weakest['other']})")
     return {"rule": "too close", "choice": None, "notes": notes,
-            "headline": f"Too close to call on {name} {scope}: no difference detected between {top} and "
-                        + ", ".join(p["other"] for p in close)
-                        + f" ({percent(weakest['confidence'])} confident {top} is ahead of {weakest['other']})."
-                        + beyond}
+            "headline": f"Too close to call on {name} {scope}: no difference detected between "
+                        + listing([top] + [p["other"] for p in close]) + sure + "." + beyond}
 
 
 def guardrail_flags(guardrails: list[str], compared: dict, lean: float) -> list[dict]:
@@ -427,7 +437,8 @@ def write_markdown(path: Path, report: dict) -> None:
               "| --- | --- | --- | --- | --- | --- | --- |"]
     for m, entry in report["comparisons"].items():
         for p in entry["pairs"]:
-            lines.append(f"| {LABELS[m]} | {md(p['leader'])} | {md(p['other'])} | {p['tasks']} | {percent(p['confidence'])} | "
+            lead = md(p["leader"]) + (" (equal rate)" if p["other"] in entry.get("tied", []) else "")
+            lines.append(f"| {LABELS[m]} | {lead} | {md(p['other'])} | {p['tasks']} | {percent(p['confidence'])} | "
                          f"{points(p['gap_low'])} to {points(p['gap_high'])} | {percent(p['within_margin'])} |")
     ratios = report["ratios"]
     if ratios["cost"] or ratios["time"]:
@@ -453,8 +464,8 @@ def write_markdown(path: Path, report: dict) -> None:
     lines += ["", f"Settings: {rule}; guardrails: {', '.join(s['guardrails']) or 'none'}; "
               f"cheaper option preferred when within margin: {'yes' if s['prefer_cheaper'] else 'no'}; margin "
               f"{s['margin'] * 100:.0f} points; clear at {s['bar'] * 100:.0f}%, leaning and within margin at "
-              f"{s['lean'] * 100:.0f}%; within margin needs at least {s['min_tasks_within']} compared tasks; "
-              f"calls on fewer than {s['warn_below_tasks']} compared tasks carry a warning"
+              f"{s['lean'] * 100:.0f}%; an 'as good as' claim on fewer than {s['min_tasks_within']} compared tasks, "
+              f"and any call on fewer than {s['warn_below_tasks']}, carries a warning"
               + ("; attempts were extended after the first result, as agreed before the runs" if s["extended"] else "")
               + ("; merge-ready allows a minor code-review request" if s.get("merge_ready_allows_minor") else "")
               + ".", ""]

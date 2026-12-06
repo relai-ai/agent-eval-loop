@@ -50,7 +50,8 @@ def settings(**overrides) -> argparse.Namespace:
 
 
 def rows(costs: dict, recorded: int = 30) -> dict:
-    return {name: {"cost_per_attempt": cost, "cost_recorded": recorded, "attempts": 30} for name, cost in costs.items()}
+    return {name: {"cost_per_attempt": cost, "cost_recorded": recorded, "attempts": 30,
+                   "cost_coverage": {m: [recorded, 30] for m in verdict.METRICS}} for name, cost in costs.items()}
 
 
 def compared(*pairs, tasks=10, unmeasured=()) -> dict:
@@ -127,17 +128,19 @@ class DecisionRuleTest(unittest.TestCase):
         self.assertEqual((cheaper["rule"], cheaper["choice"]), ("cheaper and within margin", "B"))
         self.assertEqual(self.decide(settings(), comparison, {"A": 1.0, "B": 0.2})["rule"], "too close")
 
-    def test_as_good_as_needs_enough_compared_tasks(self):
+    def test_as_good_as_on_few_tasks_is_made_with_a_warning(self):
         result = self.decide(settings(prefer_cheaper=True), compared(("B", 0.60, 0.90), tasks=6),
                              {"A": 1.0, "B": 0.2}, tasks=12)
-        self.assertEqual(result["rule"], "too close")
-        self.assertIn("needs at least 10 compared tasks; with 6", result["notes"][0])
+        self.assertEqual((result["rule"], result["choice"]), ("cheaper and within margin", "B"))
+        self.assertIn("rests on 6 compared tasks; below 10", result["notes"][0])
+        enough = self.decide(settings(prefer_cheaper=True), compared(("B", 0.60, 0.90)), {"A": 1.0, "B": 0.2})
+        self.assertEqual(enough["notes"], [])
 
     def test_cheaper_rule_needs_cost_for_every_attempt(self):
         result = verdict.decide(settings(prefer_cheaper=True), rows({"A": 1.0, "B": 0.2}, recorded=1),
                                 compared(("B", 0.60, 0.90)), 10, "3")
         self.assertEqual(result["rule"], "too close")
-        self.assertIn("cost is not recorded for every attempt", result["notes"][0])
+        self.assertIn("cost is not recorded for every attempt decided on merge-ready", result["notes"][0])
 
     def test_an_option_never_compared_is_named(self):
         result = self.decide(settings(), compared(("B", 0.99, 0.0), unmeasured=["C"]), {})
@@ -155,6 +158,14 @@ class DecisionRuleTest(unittest.TestCase):
         self.assertEqual(result["rule"], "clear")
         self.assertIn("This rests on 1 compared task", result["notes"][0])
         self.assertEqual(self.decide(settings(), compared(("B", 0.96, 0.0), tasks=3), {})["notes"], [])
+
+    def test_equal_leaders_are_reported_as_a_tie(self):
+        comparison = compared(("C", 0.5, 0.9), ("B", 0.99, 0.0))
+        comparison["merge-ready"]["pairs"].sort(key=lambda p: p["confidence"])
+        comparison["merge-ready"]["tied"] = ["C"]
+        result = self.decide(settings(), comparison, {})
+        self.assertIn("no difference detected between A and C (equal rates)", result["headline"])
+        self.assertNotIn("confident A is ahead of C", result["headline"])
 
     def test_options_clearly_behind_are_named_when_others_are_close(self):
         comparison = compared(("C", 0.5, 0.9), ("B", 0.99, 0.0))
