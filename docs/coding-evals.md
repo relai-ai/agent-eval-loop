@@ -62,6 +62,15 @@ the verifier shares the container and is not isolation against a root-level atta
 See [evaluation and review](evaluation-and-review.md) for frozen measurements, approvals and
 limitations, and [installation requirements](installation.md#requirements) for runner setup.
 
+## Choose between agents
+
+When you have two or more agents, models or setups to choose between, the
+[verdict skill](../skills/verdict/SKILL.md) runs them on the same frozen evals. Its report leads
+with the trade-off (what each option is best at, how sure each difference is, cost and time per
+attempt), then shows results task by task and explains every number in plain words, with a card
+you can share. After you say which side of the trade-off matters most, it recommends an option.
+With one option, measure it as above instead.
+
 ## Data and credentials
 
 - **Where tasks live:** each task holds your repository's history up to the commit where the task starts. Tasks stay where you choose, private to the eval project by default.

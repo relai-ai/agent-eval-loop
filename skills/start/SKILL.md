@@ -17,7 +17,8 @@ RELAI helps teams understand and improve agent behavior. Choose the smallest use
 - [coding-evals](../coding-evals/SKILL.md): agent-neutral coding tasks from sessions, pull requests
   and history, including for a custom coding agent developed here.
 - [verdict](../verdict/SKILL.md): which of several coding agents, models or setups to use on this
-  repository, with a confidence and the cost trade-off.
+  repository, when the user names two or more options to choose between, with a confidence and
+  the cost trade-off.
 
 ## Route before setting up
 

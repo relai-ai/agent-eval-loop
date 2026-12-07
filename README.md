@@ -77,6 +77,9 @@ Below the numbers, the report shows where the agent went wrong and the judges' f
 a reimplemented helper. Models or setups are compared on the same evals, and a difference within
 run-to-run noise counts as none.
 
+**Optional: choose between agents.** With two or more agents, models or setups, the `verdict`
+skill shows their trade-off on the same frozen evals and recommends one for what matters to you.
+
 **What you get: an improved setup.** With your approval, the `improve` skill turns those misses into
 changes to your instruction files, skills or subagents, and reruns the same frozen evals. You get a
 branch with the setup it kept and a before-and-after comparison (illustrative values):
@@ -121,7 +124,14 @@ Use RELAI's coding-evals skill to evaluate Claude Code on these evals and report
 the solved and merge-ready rates and cost per solved task
 ```
 
-**3. Improve your setup before you roll it out**
+**3. Optional: choose between coding agents** (when you have two or more options)
+
+```text
+Use RELAI's verdict skill to decide which coding agent our team should use on this
+repository: Claude Code with Claude Opus 5.5, or Codex with GPT-6.2 Sol
+```
+
+**4. Improve your setup before you roll it out**
 
 ```text
 Use RELAI's improve skill to improve my coding agent's setup against these evals
@@ -251,7 +261,7 @@ Name a skill in your request, or describe what you want and your coding agent pi
 | `improve` | A tested change on a branch, with before-and-after results. | You want to fix failures or compare models and prompts. |
 | `loop` | Repeated rounds of learning and improvement. | New traces, feedback or evals keep arriving. |
 | `coding-evals` | Evals from your merged pull requests and a report on your coding agent. | You want to measure the coding agent your team uses. |
-| `verdict` | A recommendation between coding agents, models or setups on your repository, with how sure it is and what each costs. | You want to choose which coding agent to use. |
+| `verdict` | The trade-off between your options (how sure each difference is, what each costs), then a recommendation for what matters most to you. | You are choosing between two or more coding agents, models or setups. |
 
 ## FAQ
 

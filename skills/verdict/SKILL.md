@@ -10,7 +10,9 @@ files, skills or hooks, in any mix) and gets the trade-off between them on their
 how sure each difference is and what each costs, then a recommendation for the side of the
 trade-off they care about most. Everything about tasks, runs, checks and the headline metrics
 belongs to the [coding-evals skill](../coding-evals/SKILL.md) and its rules apply unchanged: this
-skill adds the decision, following [the method](references/method.md). Here a **verdict** is that
+skill adds the decision, following [the method](references/method.md). With one option there is
+nothing to choose between: measure it with coding-evals (its baseline), and do not invent a second
+option. Here a **verdict** is that
 recommendation with its confidence; elsewhere in the plugin the word means one judgment of a run
 or a task.
 
