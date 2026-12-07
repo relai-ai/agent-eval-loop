@@ -385,13 +385,16 @@ def trial_record(trial_dir: Path, result: dict, relai_dir: Path) -> dict:
 
 
 def judge_spend(trial_dir: Path) -> tuple[int, int, float]:
-    """Judge calls in a trial, how many reported a cost, and that cost (every attempt, including retries)."""
+    """Judge calls in a trial, how many reported a cost, and that cost (every attempt, including retries).
+
+    A judge panel's members are counted from judges/panel/<name>/; its combined results, which only add up the
+    members' costs, are skipped."""
     calls = reported = 0
     cost = 0.0
     folder = trial_dir / "judges"
     if not folder.is_dir():
         return 0, 0, 0.0
-    for latest in sorted(folder.glob("*.json")):
+    for latest in sorted([*folder.glob("*.json"), *folder.glob("panel/*/*.json")]):
         history = latest.with_suffix(".attempts.jsonl")
         attempts = []
         if history.is_file():
@@ -403,7 +406,7 @@ def judge_spend(trial_dir: Path) -> tuple[int, int, float]:
         else:
             attempts = [read_json_dict(latest)]
         for attempt in attempts:
-            if not isinstance(attempt, dict):
+            if not isinstance(attempt, dict) or "panel" in attempt:
                 continue
             made = attempt.get("calls") if isinstance(attempt.get("calls"), int) and attempt["calls"] > 0 else 1
             calls += made

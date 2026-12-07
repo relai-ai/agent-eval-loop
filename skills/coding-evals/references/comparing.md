@@ -109,6 +109,8 @@ Only when the user wants to compare different coding agents. Follow *Comparing a
   them (*Setups*), or matched setups written as `[[coding_evals.setups]]` with `agent`.
 - **Timeouts.** Use the agreed time budget for comparisons that measure speed; otherwise size
   `[agent].timeout_sec` using the slowest compared agent's measured trial (*Before any paid run*).
+- **The judge.** When a compared agent uses the judge's model family, say so with the run plan and
+  offer a judge from another family before the first run; every compared run uses the same judge.
 
 ## Setups: does our setup help?
 

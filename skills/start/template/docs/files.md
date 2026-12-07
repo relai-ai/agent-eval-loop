@@ -326,6 +326,8 @@ they check a real outcome and can fail.
   without one comes from an unknown rubric version. The API example retains returned usage, cost and judging time on errors
   too. `judges/<id>.attempts.jsonl` preserves each attempt; `<id>.json` is its latest-result mirror.
   For spend, count the history when present, otherwise the legacy latest result, never both.
+  `summarize.py` counts a judge panel's spend from `judges/panel/<name>/` and skips the combined
+  result.
 - A low score is evidence about the agent. An error, a missing score, or a failed trial is not:
   report them apart, never as zeros.
 - A separate verifier sees only `tests/` and the files `task.toml` lists in `artifacts`, so list
@@ -498,8 +500,8 @@ Ratings are `low`, `medium`, `high` or `critical`. `Threatens` lists requirement
 
 Committed decision records, so teammates can see what was approved and reviewed:
 `eval/<date>-scenarios.md` and `eval/<date>-grader-preview.md` (eval builds), `reviews/` (fresh
-reviews of harnesses, proposed scenarios, tests, coding tasks and changes), `improve/` and
-`loop/` below. Keep them
+reviews of harnesses, proposed scenarios, tests, coding tasks and changes), `verdict/<date>-<slug>/`
+(`verdict.md`, `verdict.json` and `card.svg` from the `verdict` skill), `improve/` and `loop/` below. Keep them
 short and redacted like wiki excerpts: link to runs and traces rather than copying their content,
 and keep protected assessment contents out. Raw runs, candidates and scratch stay in `work/`.
 

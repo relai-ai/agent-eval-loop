@@ -802,7 +802,7 @@ class CodingEvalsTest(unittest.TestCase):
         self.assertEqual((self.project.relai / "frozen.json").read_text(), before)
         self.assertNotIn("relai-setup", (task / "environment" / "Dockerfile").read_text())
         self.assertTrue((copy / "environment" / "Dockerfile").read_text().endswith(
-            'COPY ["relai-setup/", "/app/"]\n'))
+            'COPY relai-setup/ /app/\n'))
         self.assertEqual((copy / "environment" / "relai-setup" / "AGENTS.md").read_text(), "Run relevant checks.\n")
         params = json.loads((copy / "tests" / "params.json").read_text())
         self.assertEqual(params["setup_files"], [".claude/settings.json", "AGENTS.md"])
@@ -833,7 +833,7 @@ class CodingEvalsTest(unittest.TestCase):
             handle.write("USER dev\n")
         self.project.run("freeze.py", str(task))
         first = self.run_copy(str(task))
-        self.assertIn('COPY --chown=dev ["relai-setup/", "/app/"]',
+        self.assertIn('COPY --chown=dev relai-setup/ /app/',
                       (first / "tests" / "mean-empty" / "environment" / "Dockerfile").read_text())
         candidate = self.tmp / "candidate" / "relai"
         shutil.copytree(self.project.relai / "setups", candidate / "setups")
@@ -1035,6 +1035,30 @@ class VerifierHostGuardTest(unittest.TestCase):
                                     text=True, timeout=60)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("refusing to run", result.stderr)
+
+    def test_test_sh_spares_a_keep_alive_grandchild_and_stops_a_leftover_process(self):
+        """Modal's tree: PID 1 is an init, its child a shell, the keep-alive sleep a grandchild."""
+        if not shutil.which("docker") or subprocess.run(["docker", "info"], capture_output=True).returncode:
+            self.skipTest("needs a running Docker engine")
+        name = f"relai-verifier-{os.getpid()}"
+        started = subprocess.run(["docker", "run", "-d", "--rm", "--init", "--name", name, "python:3.12-slim",
+                                  "sh", "-c", "sleep infinity"], capture_output=True, text=True)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        try:
+            run = lambda *cmd: subprocess.run(["docker", "exec", name, *cmd], capture_output=True, text=True,
+                                              timeout=60)
+            run("sh", "-c", "sleep 2; (sleep 1001 &) ; mkdir -p /tests /logs/verifier")
+            subprocess.run(["docker", "cp", str(VERIFIER / "test.sh"), f"{name}:/tests/test.sh"], check=True)
+            run("sh", "-c", "echo 'open(\"/logs/verifier/ran\", \"w\").close()' > /tests/verify.py")
+            result = run("bash", "/tests/test.sh")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            alive = run("sh", "-c", "ls /logs/verifier/ran && for d in /proc/[0-9]*; do "
+                                    "tr '\\0' ' ' < $d/cmdline; echo; done")
+            self.assertEqual(alive.returncode, 0, alive.stderr)
+            self.assertIn("sleep infinity", alive.stdout)
+            self.assertNotIn("sleep 1001", alive.stdout)
+        finally:
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
 
 class SummarizeWithoutTrajectoryTest(unittest.TestCase):

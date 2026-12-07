@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-Install all seven skills together. Start with the method for your coding agent;
+Install all eight skills together. Start with the method for your coding agent;
 only install execution tools when your task needs them.
 
 ## Native plugins
@@ -33,7 +33,7 @@ npx skills add relai-ai/agent-eval-loop --skill '*'
 ```
 
 Choose your coding agent when prompted. This installs into the current project; add `-g` for
-all projects. Install all seven skills together so their cross-references stay available.
+all projects. Install all eight skills together so their cross-references stay available.
 This method includes templates and checkers; for the optional scripts in
 [`examples/`](../examples/) and optional [hooks](../hooks/), use a native plugin install or a full clone.
 
@@ -51,7 +51,7 @@ gemini skills install https://github.com/relai-ai/agent-eval-loop.git --path ski
 
 Add `--scope workspace` for the current project only.
 
-**Manual installation:** clone once, then copy all seven skill folders into your agent's skills
+**Manual installation:** clone once, then copy all eight skill folders into your agent's skills
 directory. For agents that read `.agents/skills/`, run from your project:
 
 ```bash
@@ -73,7 +73,7 @@ Read [release notes](https://github.com/relai-ai/agent-eval-loop/releases) for m
 | --- | --- |
 | Claude Code plugin | Enable auto-update for **agent-eval-loop** in the plugin manager's Marketplaces tab (off by default), or run `claude plugin marketplace update agent-eval-loop`. |
 | Codex plugin | Run `codex plugin marketplace upgrade agent-eval-loop` and verify the installed version; use the plugin manager's install controls if it remains stale. |
-| Skills CLI | Run `npx skills update`; keep all seven RELAI skills together. |
+| Skills CLI | Run `npx skills update`; keep all eight RELAI skills together. |
 | Manual copy | Run `git -C ~/agent-eval-loop pull`, then copy the complete skill folders again, preserving local edits. |
 
 The Skills CLI and manual copies need explicit updates. Native refresh policies are described
@@ -101,8 +101,8 @@ but turns off every hook. The guarantees they surface still hold through the che
 | --- | --- |
 | Claude Code plugin | `claude plugin uninstall relai@agent-eval-loop`, then optionally `claude plugin marketplace remove agent-eval-loop` |
 | Codex plugin | `codex plugin remove relai@agent-eval-loop` |
-| Skills CLI | Use the Skills CLI's remove command, or delete the seven RELAI skill folders it installed |
-| Manual copy | Delete the seven skill folders you copied, and `~/agent-eval-loop` |
+| Skills CLI | Use the Skills CLI's remove command, or delete the eight RELAI skill folders it installed |
+| Manual copy | Delete the eight skill folders you copied, and `~/agent-eval-loop` |
 
 Commands were checked with Claude Code 2.1.322 and Codex CLI 0.167.1. Uninstalling leaves your
 projects' `relai/` folders untouched; they keep working without the plugin.
@@ -126,7 +126,7 @@ The generated `relai/README.md` lists the prerequisites for each runner (see the
 ## Troubleshooting
 
 After installing or updating, start a new coding-agent session. If skills are missing, check
-that all seven complete skill folders were installed in the intended project or global scope.
+that all eight complete skill folders were installed in the intended project or global scope.
 Skills CLI and manual installs do not include all optional examples and hooks; use a native
 install or full clone when you need them.
 

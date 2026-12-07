@@ -1,6 +1,6 @@
 ---
 name: coding-evals
-description: Build and run evals for the coding agent a team uses, including one developed here. Tasks come from real sessions, pull requests or git history, and checks score the code change the agent makes in a repository. Measure its baseline, or compare models, versions, setups or other coding agents. Not for an application agent's conversations, tool use or business workflows.
+description: Build and run evals for the coding agent a team uses, including one developed here. Tasks come from real sessions, pull requests or git history, and checks score the code change the agent makes in a repository. Measure its baseline, or compare models, versions, setups or other coding agents; to decide which of several options to use, use the verdict skill. Not for an application agent's conversations, tool use or business workflows.
 ---
 
 # Evals for coding agents
@@ -38,6 +38,8 @@ priorities. Reuse existing answers and clarify only consequential gaps.
   ([task-format](references/task-format.md)) with the standard checks ([checks](references/checks.md)).
 - **Run** - measure the agent as the team uses it (the baseline); when asked, compare a change or
   other agents against it; maintain the set ([comparing](references/comparing.md)).
+  When the user wants to know which of several options to use, the
+  [verdict skill](../verdict/SKILL.md) adds the decision on top of these tasks and runs.
 
 Do what was asked. A request to build tasks ends with healthy, frozen tasks and an offer to run
 them; trials call a model and spend budget, so run them only when the user asks to measure or

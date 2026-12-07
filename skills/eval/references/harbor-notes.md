@@ -52,10 +52,11 @@ and update this file.
   fall back to root: with a non-root agent (`[agent].user`, or a final `USER` in the Dockerfile),
   a verifier that must stop processes or write `/logs/verifier` needs `[verifier] user = "root"`,
   or it records no reward.
-- **The container's keep-alive can be a child of PID 1.** Harbor's compose command is
-  `sh -c "sleep infinity"`, and a shell that does not exec its last command (Debian's `dash`)
-  leaves `sleep` as PID 1's child; the container stops when it dies. A verifier that stops
-  leftover processes must spare it, as the coding-evals `test.sh` does.
+- **The container's keep-alive can be a child or grandchild of PID 1.** Harbor's compose command
+  is `sh -c "sleep infinity"`, and a shell that does not exec its last command (Debian's `dash`)
+  leaves `sleep` as PID 1's child; on Modal (Harbor 0.28.0) PID 1 is `dumb-init` and `sleep` is
+  its grandchild. The container stops when it dies. A verifier that stops leftover processes
+  must spare it, as the coding-evals `test.sh` does.
 - **`.harborignore` hides grader inputs.** Files it matches under `tests/` or `solution/` are
   left out of the upload and of the task checksum, so a grader can run without them and two
   different test trees can hash the same. `check_task.py` rejects it.
@@ -79,7 +80,8 @@ and update this file.
   Dockerfile with `RUN --mount=type=bind` failed with `ImageBuildError` before any trial ran.
   Heredocs, `COPY --chmod`/`--link` and a `# syntax=` directive are BuildKit-only too. Copy the
   file in and delete it in a later `RUN`. `check_task.py` warns about this syntax, and
-  `--cloud` makes it an error.
+  `--cloud` makes it an error. Observed with Harbor 0.28.0 on Modal: a JSON-form
+  `COPY ["src/", "/app/"]` failed with "Bad pattern"; `check_task.py` flags that too.
 - **`-p` takes one path.** Pass a directory of tasks and filter with `-i <glob>`, or list the
   tasks in a job config (`-c job.yaml`, repeatable; `harbor job schema` prints its schema). Directories
   that are not valid tasks are skipped without a message, and unknown `task.toml` keys are

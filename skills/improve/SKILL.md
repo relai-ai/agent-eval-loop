@@ -40,9 +40,19 @@ merely to complete the flow. Across all paths, maintain useful knowledge under t
 Reuse existing instructions or a loop contract that cover the agreement (`relai/README.md`,
 Terms). Apply the shared purpose guidance and
 [resource policy](../start/template/README.md#resources-and-expectations) to distinguish user
-authorization from your experimental plan. Build and revise the plan yourself within the agreement;
-ask only about uncovered intent, authorization, conflicts or changes to its boundaries. Establish
-these from the request and project evidence before dependent work:
+authorization from your experimental plan. An ordinary improvement request defaults to pursuing a
+verified improvement within current authorization, keeping the incumbent when improvement is not
+established.
+
+Within the agreement you own the experimental plan: allocating resources among analysis, candidate
+attempts and confirmation, choosing candidate count, cases, batching, repetitions, targeted or
+broader evaluation, concurrency within the confirmed maximum, and sequence. Explain provisional
+choices and their rationale, then adapt them to evidence and remaining resources. Routine
+allocation is not an approval checkpoint or a menu of methods for the user to enable or disable.
+Record these choices as agent decisions rather than user requirements. Candidate estimates and
+unsuccessful attempts inform reassessment; they do not establish an additional fixed stopping
+quota. Ask only about uncovered intent, authorization, conflicts or changes to the agreement's
+boundaries. Establish these from the request and project evidence before dependent work:
 
 - **Objective and guardrails:** the intended outcome, decision metric and applicable bounds.
   Unrelated issue-specific tests are guardrails, not targets. Clarify conflicting priorities

@@ -77,7 +77,8 @@ stage decisions it covers. It is not approval to skip an uncovered consequential
   limit per iteration.
 - **Budget and evidence:** a ceiling for the loop and any per-iteration limits, covering agent
   trials, judges and triage. Reuse the [shared resource expectations](../start/template/README.md#resources-and-expectations)
-  for the intended outcome at each checkpoint and whether follow-up may be considered.
+  and the [improvement agreement](../improve/SKILL.md#establish-the-improvement-agreement) for the
+  intended outcome at each checkpoint and whether follow-up may be considered.
   Measurement effort is chosen per decision ([eval: measure](../eval/references/measure.md)).
 - **When to ask the user** (recommend: only these): user intent is genuinely ambiguous; two
   requirements conflict; a behavior is irreversible or safety-sensitive; a judge and the user's

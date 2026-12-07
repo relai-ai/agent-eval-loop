@@ -926,6 +926,16 @@ def buildkit_syntax(text: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def json_form_copies(text: str) -> list[str]:
+    """COPY or ADD instructions written in JSON form, which Modal's image builder rejects ("Bad pattern")."""
+    found = []
+    for op, args in dockerfile_instructions(text):
+        sources = [a for a in args if not a.startswith("--")]
+        if op in ("COPY", "ADD") and sources and sources[0].startswith("["):
+            found.append(f"{op} {' '.join(sources)}")
+    return found
+
+
 def check_dockerfile(text: str, where: str, harness: str | None, report: Report, cloud: bool = False) -> None:
     """Check architecture hints and BuildKit-only syntax; cloud mode also checks the bundled builder's substitution
     rules."""
@@ -934,6 +944,13 @@ def check_dockerfile(text: str, where: str, harness: str | None, report: Report,
         message = (f"{where} uses BuildKit-only syntax ({', '.join(syntax)}); Modal's image builder rejects it "
                    "(ImageBuildError). Use plain RUN, COPY and ADD, for example COPY a file in and delete it in a "
                    "later RUN")
+        if cloud:
+            report.error(message)
+        else:
+            report.warn(message + "; check_task.py --cloud makes this an error")
+    if copies := json_form_copies(text):
+        message = (f"{where} writes {'; '.join(copies)} in JSON form, which Modal's image builder rejects "
+                   "(\"Bad pattern\"). Write COPY src/ /dest/ instead")
         if cloud:
             report.error(message)
         else:

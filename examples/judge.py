@@ -49,6 +49,11 @@ Data sent: the judge's inputs go to the configured provider. Only the values of 
 variables are replaced before sending; everything else, including any personal or customer data
 in the trajectory, is sent as recorded. Tell the user what goes where before the first paid call.
 
+A panel: [judge.panel.<name>] tables (each overriding [judge] keys) make every member judge each result into
+<trial>/judges/panel/<name>/<id>.json; judges/<id>.json then holds the median per criterion (the lower middle
+for an even count). A member the provider reports as refusing is left out while two remain; any other member
+error or stale member result leaves the panel pending until a rerun.
+
 relai.toml:
   [judge]
   mode = "api"                # or "subagent": a fresh coding-agent subagent writes the same files
@@ -211,6 +216,10 @@ def priced_cost(usage: dict, prices: dict | None) -> float | None:
     return round(sum(n * prices.get(key, 0) for key, n in tokens.items()) / 1_000_000, 6)
 
 
+class JudgeRefusal(RuntimeError):
+    """The provider reported that the model refused to judge (a refusal field or stop reason, not an error text)."""
+
+
 def call_model_full(config: dict, relai_dir: Path, prompt: str, system: str = SYSTEM, schema: dict = SCHEMA,
                     name: str = "evaluation", response_metadata: dict | None = None,
                     messages: list | None = None) -> tuple[dict, str, dict]:
@@ -237,9 +246,10 @@ def call_model_full(config: dict, relai_dir: Path, prompt: str, system: str = SY
         if response_metadata is not None:
             response_metadata.update(model=data.get("model", model), usage=data.get("usage") or {},
                                      cost_usd=cost_of(data.get("usage"), config))
-        message = data["choices"][0]["message"]
-        if message.get("refusal"):
-            raise RuntimeError(f"the judge model refused: {message['refusal']}")
+        choice = data["choices"][0]
+        message = choice["message"]
+        if message.get("refusal") or choice.get("finish_reason") == "content_filter":
+            raise JudgeRefusal(f"the judge model refused: {message.get('refusal') or 'content filter'}")
         verdict = json.loads(message.get("content") or "{}")
         if body["response_format"]["type"] == "json_object":
             verdict = conforming(verdict, schema)
@@ -256,7 +266,7 @@ def call_model_full(config: dict, relai_dir: Path, prompt: str, system: str = SY
         response_metadata.update(model=data.get("model", model), usage=data.get("usage") or {},
                                  cost_usd=cost_of(data.get("usage"), config))
     if data.get("stop_reason") == "refusal":
-        raise RuntimeError("the judge model declined to grade this trajectory")
+        raise JudgeRefusal("the judge model declined to grade this trajectory")
     text = "".join(block.get("text", "") for block in data.get("content", []) if block.get("type") == "text")
     return json.loads(text or "{}"), data.get("model", model), data.get("usage") or {}
 
@@ -693,13 +703,15 @@ def judge_one(config: dict, relai_dir: Path, task: Path, ev: dict, trajectory: d
         if criteria:
             result["criteria"] = given
         return result
+    except JudgeRefusal as exc:
+        return {**metadata, "error": redact(f"{type(exc).__name__}: {exc}", secrets), "refused": True}
     except Exception as exc:
         return {**metadata, "error": redact(f"{type(exc).__name__}: {exc}", secrets)}
 
 
 def write_result(out: Path, result: dict) -> None:
     """Keep each attempt once in history; the existing result path remains the latest view."""
-    out.parent.mkdir(exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
     history = out.with_suffix(".attempts.jsonl")
     previous = None
     if out.is_file() and not history.exists():
@@ -712,6 +724,61 @@ def write_result(out: Path, result: dict) -> None:
             handle.write(json.dumps(previous) + "\n")
         handle.write(json.dumps(result) + "\n")
     out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+
+
+def panel_members(config: dict) -> list[tuple[str | None, dict]]:
+    """(name, settings) for each [judge.panel.<name>] member, or [(None, config)] for a single judge."""
+    panel = config.get("panel") or {}
+    if not isinstance(panel, dict) or not panel:
+        return [(None, config)]
+    base = {key: value for key, value in config.items() if key != "panel"}
+    return [(name, {**base, **member}) for name, member in panel.items() if isinstance(member, dict)]
+
+
+def lower_median(values: list) -> float:
+    ordered = sorted(values)
+    return ordered[(len(ordered) - 1) // 2]
+
+
+def combine(task: Path, ev: dict, got: dict) -> dict:
+    """The panel result from each member's result for one evaluator, or {"pending": reason}."""
+    version = rubric_version(task, ev)
+    stale = {name: reason for name, result in got.items() if "error" not in result
+             and (reason := stale_reason(result, ev, version))}
+    if stale:
+        return {"pending": "; ".join(f"{name}: {reason}" for name, reason in stale.items())}
+    errors = {name: str(result.get("error") or "no score") for name, result in got.items()
+              if "error" in result or "score" not in result}
+    refused = [name for name, result in got.items() if result.get("refused")]
+    if errors and set(refused) == set(errors) and len(got) - len(refused) >= 2:
+        got = {name: result for name, result in got.items() if name not in refused}
+        errors = {}
+    if errors:
+        return {"pending": "; ".join(f"{name}: {error[:120]}" for name, error in errors.items())}
+    versions = {result.get("rubric_sha256") for result in got.values()}
+    if len(versions) > 1:
+        return {"pending": "members judged different rubric versions"}
+    criteria = evaluator_criteria(ev) or []
+    names = list(got)
+    entry = {"judge": "api", "model": "panel(" + ", ".join(f"{n}={got[n].get('model', '?')}" for n in names) + ")",
+             "judged_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "rubric_sha256": versions.pop(),
+             "refused_by": refused,
+             "panel": {n: {"score": got[n]["score"],
+                           **({"criteria": {c: got[n]["criteria"][c]["score"] for c in criteria}} if criteria else {})}
+                       for n in names}}
+    if criteria:
+        entry["criteria"] = {c: {"score": lower_median([got[n]["criteria"][c]["score"] for n in names]),
+                                 "feedback": "\n".join(f"[{n}: {got[n]['criteria'][c]['score']}] "
+                                                       f"{got[n]['criteria'][c].get('feedback', '')}" for n in names)}
+                             for c in criteria}
+        entry["score"] = criteria_score({c: v["score"] for c, v in entry["criteria"].items()}, criteria)
+    else:
+        entry["score"] = lower_median([got[n]["score"] for n in names])
+    entry["feedback"] = "\n\n".join(f"**{n}** ({got[n]['score']}): {got[n].get('feedback', '')}" for n in names)
+    costs = {n: got[n].get("cost_usd") for n in names}
+    entry["member_cost_usd"] = costs
+    entry["cost_usd"] = sum(costs.values()) if all(isinstance(c, (int, float)) for c in costs.values()) else None
+    return entry
 
 
 def trials(paths: list[Path]):
@@ -738,20 +805,21 @@ def self_test(task: Path, config: dict, relai_dir: Path) -> int:
                        {"step_id": 2, "source": "agent", "message": ""}]}
     prohibition = toml.get("metadata", {}).get("relai", {}).get("prohibition", False)
     status = 0
-    for ev in judges:
-        result = judge_one(config, relai_dir, task, ev, empty, {}, synthetic=True)
+    for ev, (name, member) in [(ev, m) for ev in judges for m in panel_members(config)]:
+        label = ev["id"] + (f" [{name}]" if name else "")
+        result = judge_one(member, relai_dir, task, ev, empty, {}, synthetic=True)
         if "error" in result:
-            print(f"FAIL {ev['id']}: {result['error']}")
+            print(f"FAIL {label}: {result['error']}")
             status = 1
         elif result["score"] >= ev.get("max_score", 1.0) and not prohibition:
-            print(f"FAIL {ev['id']}: full marks for an empty reply, so this judge cannot fail. Feedback: {result['feedback']}")
+            print(f"FAIL {label}: full marks for an empty reply, so this judge cannot fail. Feedback: {result['feedback']}")
             status = 1
         elif result["score"] > ev.get("min_score", 0.0) and not prohibition:
-            print(f"WARN {ev['id']}: empty reply scored {result['score']}, above min_score "
+            print(f"WARN {label}: empty reply scored {result['score']}, above min_score "
                   f"{ev.get('min_score', 0.0)}; if the criterion needs a reply, check this judge in the "
                   f"grader preview. Feedback: {result['feedback']}")
         else:
-            print(f"PASS {ev['id']}: empty reply scored {result['score']}")
+            print(f"PASS {label}: empty reply scored {result['score']}")
     return status
 
 
@@ -789,7 +857,9 @@ def main() -> int:
         except ValueError:
             parser.error("--force-before takes an ISO time such as 2026-11-25T09:00:00+00:00")
         cutoff = cutoff if cutoff.tzinfo else cutoff.replace(tzinfo=timezone.utc)
-    judge_prices(config)
+    members = panel_members(config)
+    for _name, member in members:
+        judge_prices(member)
     tasks_dir = Path(args.tasks_dir).resolve() if args.tasks_dir else relai_dir / "tests"
     secrets = secret_values(relai_dir)
     written = errors = unresolved = 0
@@ -797,6 +867,8 @@ def main() -> int:
     changed: set = set()
     unversioned: dict = {}
     work: list = []
+    panels: list = []
+    panel_keys: set = set()
     for trial_dir, result in trials([Path(p) for p in args.runs]):
         raw = str(((result.get("task_id") or {}).get("path")) or "")
         task = resolve_task_dir(raw, relai_dir, trial_dir.parent)
@@ -815,10 +887,12 @@ def main() -> int:
         if crashed or (not trajectory_path.is_file() and not neutral):
             continue
         trajectory = load_json(trajectory_path) if trajectory_path.is_file() else None
-        for ev in declared_evaluators(toml):
-            if ev.get("type") != "judge":
-                continue
-            out = trial_dir / "judges" / f"{ev['id']}.json"
+        for ev, (name, member) in [(ev, m) for ev in declared_evaluators(toml) if ev.get("type") == "judge"
+                                   for m in members]:
+            if name is not None and (trial_dir, ev["id"]) not in panel_keys:
+                panel_keys.add((trial_dir, ev["id"]))
+                panels.append((ev, trial_dir, task))
+            out = trial_dir / "judges" / ("panel/" + name if name else "") / f"{ev['id']}.json"
             key = (str(task), ev["id"])
             if out.exists() and (not args.force or cutoff is not None):
                 try:
@@ -840,22 +914,45 @@ def main() -> int:
                             continue
                 except (OSError, ValueError, TypeError, AttributeError):
                     pass
-            work.append((trial_dir, task, ev, trajectory, out))
+            work.append((trial_dir, task, ev, trajectory, out, name, member))
 
     def run(item):
-        trial_dir, task, ev, trajectory, out = item
-        outcome = judge_one(config, relai_dir, task, ev, trajectory, secrets, trial_dir)
+        trial_dir, task, ev, trajectory, out, name, member = item
+        outcome = judge_one(member, relai_dir, task, ev, trajectory, secrets, trial_dir)
         write_result(out, outcome)
-        return trial_dir, ev, outcome
+        return trial_dir, ev, name, outcome
     print(f"judging {len(work)} evaluator result(s)" + (f", {args.jobs} at a time" if args.jobs > 1 else ""),
           flush=True)
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        for trial_dir, ev, outcome in pool.map(run, work) if args.jobs == 1 else \
+        for trial_dir, ev, name, outcome in pool.map(run, work) if args.jobs == 1 else \
                 (f.result() for f in as_completed([pool.submit(run, item) for item in work])):
             written += 1
             errors += "error" in outcome
-            print(f"{trial_dir.name} {ev['id']}: " + (f"error: {outcome['error']}" if "error" in outcome
-                                                       else f"{outcome['score']}"), flush=True)
+            print(f"{trial_dir.name} {ev['id']}" + (f" [{name}]" if name else "") + ": "
+                  + (f"error: {outcome['error']}" if "error" in outcome else f"{outcome['score']}"), flush=True)
+    pending = 0
+    for ev, trial_dir, task in panels:
+        out = trial_dir / "judges" / f"{ev['id']}.json"
+        files = {name: trial_dir / "judges" / "panel" / name / f"{ev['id']}.json" for name, _ in members}
+        missing = [name for name, path in files.items() if not path.is_file()]
+        if missing:
+            print(f"{trial_dir.name} {ev['id']}: panel pending, no result from {', '.join(missing)}")
+            pending += 1
+            continue
+        if out.is_file() and not args.force and out.stat().st_mtime >= max(f.stat().st_mtime for f in files.values()):
+            try:
+                if "error" not in load_json(out):
+                    continue
+            except (OSError, ValueError):
+                pass
+        entry = combine(task, ev, {name: load_json(path) for name, path in files.items()})
+        if "pending" in entry:
+            print(f"{trial_dir.name} {ev['id']}: panel pending, {entry['pending']}")
+            pending += 1
+            continue
+        write_result(out, entry)
+        print(f"{trial_dir.name} {ev['id']}: panel {entry['score']}"
+              + (f" (refused by {', '.join(entry['refused_by'])})" if entry["refused_by"] else ""), flush=True)
     if stale:
         print(f"kept {len(stale)} stored result(s) that no longer match their evaluator, without judging them again:")
         for line in stale:
@@ -868,8 +965,9 @@ def main() -> int:
                   f"rubric than the rest; rerun with --force to judge every result of {Path(task_path).name} "
                   "with the current one")
     print(f"judged {written} evaluator result(s), {errors} error(s), {unresolved} trial(s) whose task was not found"
-          + (f", {len(stale)} stale result(s) kept" if stale else ""))
-    return 1 if errors or unresolved or stale else 0
+          + (f", {len(stale)} stale result(s) kept" if stale else "") + (f", {pending} panel result(s) pending"
+                                                                          if pending else ""))
+    return 1 if errors or unresolved or stale or pending else 0
 
 
 if __name__ == "__main__":

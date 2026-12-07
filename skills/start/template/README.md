@@ -103,7 +103,7 @@ invoked) is the choice of whoever builds the tests.
   unmatched cases and each side's scored/attempted counts.
 - **Observations, not verdicts.** `summarize.py` describes means and variability. A higher mean
   is not a win, an equal mean is not equivalence or absence of harm, and a stronger claim needs
-  its own justified method.
+  its own justified method, such as the `verdict` skill's for choosing between coding agents.
 - **Agreement.** The objective, guardrails, scope, budget, check-ins and delivery for improvement
   work: the user's existing instructions, an improvement agreement (`records/improve/plan.json`), or
   a loop contract (`records/loop/state.json`). The **objective** is the measure that must improve
@@ -195,7 +195,7 @@ generic infrastructure without a concrete need.
 | `evaluators/<id>/` | Criteria shared across tests | yes |
 | `setups/<id>/` | A team's setup for coding agents, laid out as in a repository root (the `coding-evals` skill) | yes |
 | `frozen.json` | Digests of frozen tests (written by `freeze.py`) | yes |
-| `records/` | Decision records teammates need: scenario tables and grader previews (`eval/`), fresh reviews (`reviews/`), the improvement agreement and lessons (`improve/`), the loop contract and iterations (`loop/`) | yes |
+| `records/` | Decision records teammates need: scenario tables and grader previews (`eval/`), fresh reviews (`reviews/`), the improvement agreement and lessons (`improve/`), the loop contract and iterations (`loop/`), decisions between coding agents (`verdict/`) | yes |
 | `.env` | Secret values | never |
 | `work/` | `runs/` (measurements of this checkout), `candidates/<name>/` (worktrees and runs of proposed changes, never mixed into `runs/`), `setups/<id>-<digest>/` (run copies of frozen coding tasks with a setup installed, built by `apply_setup.py`), `improve/state.json` (resume checkpoint), `judge-repos/` (read-only copies of task repositories the example judge reads), `controls/` (`controls.py` records, read by `freeze.py --require-controls`), `benchmarks/<id>/ledger.json`, scratch | never |
 
@@ -418,20 +418,11 @@ RELAI is something the user steers, not a black box.
 ### Resources and expectations
 
 Reuse the request and covering agreement to establish the objective, guardrails, authorized scope
-and resource allowance. An ordinary improvement request defaults to pursuing a verified improvement
-within current authorization, keeping the incumbent when improvement is not established. Clarify
-uncovered intent or required spending authorization before dependent work; use the
-[interaction guidance](#working-with-the-user) for questions. Further resources require new
-authorization; whether more might become available later need not be settled at intake.
-
-Within those boundaries, the coding agent owns the experimental plan: allocating resources among
-analysis, candidate attempts and confirmation, choosing candidate count, cases, batching,
-repetitions, targeted or broader evaluation, concurrency within the confirmed maximum, and
-sequence. Explain provisional choices and their rationale, then adapt them to evidence and
-remaining resources. Routine allocation is not an approval checkpoint or a menu of methods for the
-user to enable or disable. Record these choices as agent decisions rather than user requirements.
-Candidate estimates and unsuccessful attempts inform reassessment; they do not establish an
-additional fixed stopping quota.
+and resource allowance. Clarify uncovered intent or required spending authorization before
+dependent work; use the [interaction guidance](#working-with-the-user) for questions. Further
+resources require new authorization; whether more might become available later need not be
+settled at intake. How the coding agent plans experiments within an improvement agreement is in
+the `improve` skill.
 
 Honor explicit user restrictions on methods, counts, check-ins or delivery. Ask when work requires
 an unresolved user preference, an uncovered action or a change to objectives, scope, constraints or
@@ -449,7 +440,8 @@ and the provider's rate limits; too many at once can exhaust its memory, disrupt
 and fail trials. Recommend a value from the machine's free memory, the measured footprint of one
 runner process, the rate limits and the time allowance, and explain the tradeoff between finishing
 sooner and those risks. The maximum covers everything running at once, across batches and judge
-runs. Start parallel runs so that you can stop all of them, including their remote work.
+runs. Start parallel runs so that you can stop all of them, including their remote work, and stop
+only the processes you started: another session on the machine may be running the same tools.
 
 Before substantial spending, use comparable records or an authorized pilot to assess feasibility.
 Explain when the allowance is likely to support only a narrower result, with estimates and their
