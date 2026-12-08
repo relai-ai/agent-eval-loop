@@ -127,8 +127,8 @@ the solved and merge-ready rates and cost per solved task
 **3. Optional: choose between coding agents** (when you have two or more options)
 
 ```text
-Use RELAI's verdict skill to decide which coding agent our team should use on this
-repository: Claude Code with Claude Opus 5.5, or Codex with GPT-6.2 Sol
+Use RELAI's verdict skill to decide whether [agent or model A] or [agent or model B]
+is better for this repo
 ```
 
 **4. Improve your setup before you roll it out**
