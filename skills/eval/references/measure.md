@@ -106,7 +106,9 @@ Before a comparison, check whether it can show the meaningful change. From the b
 attempts, find which cases vary; cases that always pass or always fail give little signal about
 a small change on their own. Estimate whether the planned selection and repetitions could
 distinguish the meaningful change from noise. If they cannot, change the selection (for example
-the varying cases plus regression checks), the repetitions, or the claim before spending.
+the varying cases plus regression checks), the repetitions, or the claim before spending. When
+you choose cases from baseline attempts, measure the baseline on them again or keep the attempts
+used for choosing out of the comparison, and keep any required complete-set selection.
 
 Reuse a baseline only for comparable runs (`relai/README.md`, Terms), and record why;
 check that relevant validity conditions held on both sides. Generated instances may differ in

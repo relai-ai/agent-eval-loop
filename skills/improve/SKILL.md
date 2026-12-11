@@ -63,7 +63,10 @@ boundaries. Establish these from the request and project evidence before depende
 - **Resources:** applicable allowances, limits and their coverage. Ask for a missing limit when
   paid execution or the integration requires it, including a maximum concurrency before parallel
   runs ([resource policy](../start/template/README.md#resources-and-expectations)); do not require
-  every kind of cap for every task.
+  every kind of cap for every task. When your plan may include model calls outside the declared
+  runs, such as single-call probes or decision-point replays ([prompting](references/prompting.md)),
+  establish with the other resource terms whether the allowance covers them and how their spend is
+  recorded, asking only when the request and existing agreement do not settle it.
 - **Evidence and delivery:** record your provisional measurement and verification approach
   ([eval: measure](../eval/references/measure.md)) under the shared policy. Reuse covered expectations
   and check-ins. Use a branch or worktree for review by default, or the user's working tree if
@@ -152,6 +155,7 @@ suggested methods to the request while preserving authorization and honest evide
 To widen the options before choosing a candidate, and when no proposal is ready, follow
 [Generate and diversify proposals](references/improve-loop.md#generate-and-diversify-proposals). Challenge a new
 mechanism before building it (improve-loop, *Diagnosing and proposing changes*). For changes to
-instructions a model reads, follow [prompting](references/prompting.md). For several alternatives,
-follow [candidate-selection](references/candidate-selection.md). When what to investigate next is unclear,
-[prioritization](references/prioritization.md) offers an optional suggestion.
+instructions a model reads, follow [prompting](references/prompting.md). For several alternatives
+or revisions of one mechanism, follow [candidate-selection](references/candidate-selection.md).
+When what to investigate next is unclear, [prioritization](references/prioritization.md) offers an
+optional suggestion.

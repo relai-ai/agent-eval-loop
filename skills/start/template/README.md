@@ -458,8 +458,8 @@ possible follow-up does not permit overruns, transfers between pools or resets.
 At a limit or stopping point, report which constraint mattered, what was established and what
 remains unsupported. Recommend further resources only for a credible investigation or measurement
 that could change the decision, explaining the expected learning and uncertainty rather than
-promising an improvement. If broken measurement or a missing approach is the bottleneck, explain
-what must change before more repetitions would help. An inconclusive result or no accepted change
+promising an improvement. If broken measurement, or a missing approach after generating
+proposals, is the bottleneck, explain what must change before more repetitions would help. An inconclusive result or no accepted change
 can be the appropriate outcome.
 
 ### Host notes

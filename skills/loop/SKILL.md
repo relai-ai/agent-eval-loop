@@ -115,8 +115,9 @@ dependencies: comparable evidence precedes improvement claims, delivered revisio
 verification, and measurement changes go through the locked kernel.
 
 0. **What is worth learning next?** New traces or answers, uncovered behavior, missing
-   measurements, or a credible experiment on existing evidence. If none remains, stop or wait in
-   watch mode rather than repeating activities for their own sake.
+   measurements, or a credible experiment on existing evidence. If none remains after generating
+   proposals ([improve-loop](../improve/references/improve-loop.md#generate-and-diversify-proposals)),
+   stop or wait in watch mode rather than repeating activities for their own sake.
 1. **Intake.** Triage traces that arrived since the last iteration ([discover: trace-triage](../discover/references/trace-triage.md); incremental by trace id) and read new feedback and answers.
 2. **Filter by usefulness.** Routine runs with no signal are archived. Durable knowledge goes to
    the wiki: requirements from settled answers, evidence on risks, near misses. Reproducible
@@ -150,7 +151,9 @@ verification, and measurement changes go through the locked kernel.
 ## Stopping conditions and recovery
 
 Stop when the agreed objective or limits are reached, the user asks, blocking judgment is needed,
-or no worthwhile authorized experiment remains. Outside watch mode, do not start a new iteration
+or no worthwhile authorized experiment remains after generating proposals; stopping with resources
+left follows [improve-loop](../improve/references/improve-loop.md#record-learn-and-decide-what-comes-next),
+including its stated reason. Outside watch mode, do not start a new iteration
 on unchanged inputs merely to evade a round cap. Stalls, extensions and recovery after
 interruption follow [improve: improve-loop](../improve/references/improve-loop.md); `state.json` is an
 orchestration summary, never evidence that a candidate ran or was accepted.

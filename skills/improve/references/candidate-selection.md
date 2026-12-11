@@ -18,10 +18,11 @@ selection results, separately from diagnostic notes. Follow the recorded rule.
   tie and apply only the declared tie-break. If distinguishing finalists is worthwhile and the
   budget permits, add attempts first on cases where they disagree.
 - A heterogeneous aggregate from `summarize.py` does not override the agreed metric or guardrails.
-- When several candidates share a mechanism and differ mainly in fixes or wording off the normal
-  path, also estimate the family's effect from all their comparable runs. The best of several
-  similar runs overstates the gain; use the pooled estimate when judging whether the mechanism
-  helps, and report both.
+- When several measured candidates or revisions share one mechanism and differ only in wording or
+  implementation details, also estimate the family's effect from all their comparable runs in
+  which the mechanism was exercised. The best single variant overstates the gain: use the family
+  estimate when claiming the mechanism helps, report both, and keep the recorded rule for choosing
+  the delivered candidate.
 
 ## Held-out and final evidence
 
