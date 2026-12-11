@@ -110,8 +110,8 @@ successes and failures, or evidence that challenges earlier diagnoses. Use the n
 briefing above; exploration can uncover mechanisms without a preferred proposal. An unsuccessful
 intervention informs its specific hypothesis; it does not establish that the failure category is
 exhausted. Treat apparent performance ceilings as hypotheses to check against permitted evidence.
-Lacking a current proposal can justify bounded exploration; stop when its expected learning or
-remaining resources do not warrant it.
+Trace analysis is one source of new proposals; [Generate and diversify proposals](#generate-and-diversify-proposals)
+lists others.
 
 Explain consequential choices within existing authority without handing routine experiment selection
 back to the user. No fixed batch count, sequence, subagent requirement or analysis quota applies.
@@ -135,6 +135,43 @@ cases. Choose repetitions and progression for the uncertainty and decision: inco
 results may justify more investigation, a revision or a broader measurement with a stated rationale.
 Reuse adequate prior checks. Diagnostic runs consume the agreed budget, and their selected scores
 do not estimate overall gains or replace required complete-set selection or final evaluation.
+
+## Generate and diversify proposals
+
+The first ideas that come to mind tend to be generic: general workflow advice, a persona, "be
+careful" or "verify" instructions, more attempts with a model judge, or more steps or time. They
+are legitimate, but when every candidate comes from such defaults the search stays narrow. Before
+choosing the next candidate, and whenever you lack a promising proposal, widen the options. Use
+the sources that fit the evidence and budget; none is mandatory:
+
+- **Contrasting runs.** For cases with mixed outcomes, compare a passing and a failing trajectory
+  and find where they diverge.
+- **Upper bounds.** Estimate how many failures a class of change could fix at best, for example
+  whether any attempt produced a correct result that was not submitted.
+- **Where effort goes.** Profile how the agent spends its steps, tokens and time, where it stops
+  early and what it never does.
+- **Unexplored surfaces.** List the surfaces in *Alternatives* below and mark which ones have
+  been tried; prefer an untried one when the evidence allows.
+- **Ablation of the current best.** Remove one component at a time; this explains a gain and
+  suggests simpler candidates.
+- **Outside knowledge.** Published designs for this kind of agent, papers, and the model's own
+  documentation, through web search when available. Search with general terms; do not send
+  project code, traces or other private content to outside services.
+- **Challenging the consensus.** Look for evidence against the diagnosis everyone agrees on.
+
+To keep proposals diverse:
+
+- Write several short proposals before choosing, then merge those that share a mechanism or would
+  be told apart by the same experiment.
+- When analysts or subagents generate ideas in parallel, give them different evidence or sources
+  rather than the same material.
+- Compare each proposal with what `changes.md` records as already tried and with the closest
+  known published design; state what differs, or why a retry is justified.
+- Keep several distinct families of ideas open. Revisions within one family are not new ideas;
+  when one family has taken several rounds without a confirmed gain, give the next round to a
+  different family unless the evidence points back to it.
+
+[Prioritization](prioritization.md) offers an optional way to weigh what to investigate next.
 
 ## Diagnosing and proposing changes
 
@@ -168,19 +205,34 @@ the evidence.
    instead of giving up. For repeated violations of an exact contract, inspect where it is enforced
    on the normal path and consider executable enforcement when the architecture permits it.
    Verify actual actions and preservation of valid behavior; a prompt or setting alone does not
-   establish the guarantee.
+   establish the guarantee. Draw on [Generate and diversify proposals](#generate-and-diversify-proposals)
+   for options beyond the first ones that come to mind, and on [prompting](prompting.md) for
+   instructions given to a model.
 5. **Authenticity.** Keep a capability only if it is on the normal path, reusable beyond the
    literal probe, authorized in cost and scope, and something a product owner would want with the
    tests out of view. General parsers, handlers and deterministic capabilities can be legitimate
    even before model reasoning. Reject case-specific bypasses and embedded evaluation answers;
-   when rejecting an in-path capability, say which criterion failed.
+   when rejecting an in-path capability, say which criterion failed. A change can target a
+   specific decision point or behavior seen in the trajectories and still be general, because
+   authenticity rules out case-specific content and allows a concrete mechanism. Generic advice
+   the model already follows rarely changes behavior.
 6. **Choose** an appropriate mechanism the real path will use, and write the plan:
    - the diagnosis, and which tests it targets and which it defers;
+   - the target trajectories and the decision point in them where behavior should change, and
+     the predicted change;
+   - how many of the targeted failures it could change at best, given what the trajectories show
+     (for example, whether a correct fix appeared in any attempt);
    - the files to change and the steps;
    - how the change becomes active (construction, registration, prompt assembly, caches, memory
      loading) and what in a trajectory will show it was used;
-   - the conditions under which the plan is wrong and editing should stop;
+   - the evidence that would show the plan is wrong, and when editing should stop;
    - for a risky change, a narrow way to switch it off.
+7. **Challenge** a new mechanism before building it. Give a fresh reviewer (a subagent when the
+   host supports one, otherwise a fresh context) the objective, scope and target evidence, and
+   have it propose its own change before it sees yours. Then have it compare the two and name the
+   earliest substantive disagreement. Keep, replace or merge the proposal, and record the outcome
+   with the plan. This applies the independent-review principle to the diagnosis; a revision that
+   only repairs an implementation defect needs no new challenge.
 
 For a cost or latency objective, follow [cost-latency](cost-latency.md).
 
@@ -192,7 +244,8 @@ For a cost or latency objective, follow [cost-latency](cost-latency.md).
 - Run the selected experiment through the declared runner. Diagnostic interventions stay isolated
   from the accepted incumbent; they are evidence-gathering work, not shipped improvements.
 - Read relevant development trajectories and artifacts alongside descriptive measurements.
-  Distinguish whether the mechanism engaged from whether it helped. Confirm a mechanism only
+  Distinguish whether the mechanism engaged from whether it helped, and compare the target
+  trajectories with the plan's predicted change. Confirm a mechanism only
   when the proposal, diff, exercised path and evidence support it; otherwise state the uncertainty.
 - **Acceptance.** Accept a candidate only when evidence supports the objective, the guardrails
   hold, the predicted mechanism was exercised, and the fresh review of the delivered diff found
@@ -231,11 +284,21 @@ and inadequate evidence, and investigate the relevant cause. Revisit the
 [focused-batch options](#analyze-focused-batches-and-synthesize-as-useful) when choosing the next
 investigation. Never weaken a test because the agent fails.
 
-Continue while a credible experiment or useful measurement remains within the agreement. Stop on
-the agreed objective or limits, user request, or lack of a worthwhile next step. Reserve resources
-for justified final verification. Passing behavioral checks alone does not end resource
-optimization, and remaining budget alone is no reason to keep spending.
-Request an extension before exceeding authorization and explain what it would enable.
+While authorized resources remain, continuing is the default. Stop early only when:
+
+- the agreed objective is met and confirmed;
+- the remaining resources cannot cover a useful measurement plus justified final verification;
+- measurement is broken and repair is outside the agreement; or
+- the user asks you to stop.
+
+Not having a ready proposal is not one of these reasons: generate new ones
+([Generate and diversify proposals](#generate-and-diversify-proposals)) and keep working. To stop
+for another reason, state it plainly in the report and the work records, with what was
+established and what further resources could have tested. Do not pause to ask the user whether to
+continue when the agreement already covers the next step.
+Reserve resources for justified final verification. Passing behavioral checks alone does not end
+resource optimization. Request an extension before exceeding authorization and explain what it
+would enable.
 
 ## Recover after interruption
 

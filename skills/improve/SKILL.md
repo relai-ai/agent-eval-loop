@@ -51,7 +51,9 @@ choices and their rationale, then adapt them to evidence and remaining resources
 allocation is not an approval checkpoint or a menu of methods for the user to enable or disable.
 Record these choices as agent decisions rather than user requirements. Candidate estimates and
 unsuccessful attempts inform reassessment; they do not establish an additional fixed stopping
-quota. Ask only about uncovered intent, authorization, conflicts or changes to the agreement's
+quota. While authorized resources remain, continuing is the default; stopping early needs a
+stated reason ([improve-loop](references/improve-loop.md#record-learn-and-decide-what-comes-next)).
+Ask only about uncovered intent, authorization, conflicts or changes to the agreement's
 boundaries. Establish these from the request and project evidence before dependent work:
 
 - **Objective and guardrails:** the intended outcome, decision metric and applicable bounds.
@@ -100,7 +102,9 @@ report, never targets ([agent-neutral](../eval/references/agent-neutral.md)).
     nothing blocking. Any later change to the delivered revision is reviewed again.
   - Every attempted change is recorded in `relai/changes.md` or the project's equivalent history;
     update `relai/STATUS.md` when using managed state. You reported the objective, before/after evidence, remaining failures, candidates tried, selection
-    basis, spend, delivery location and evidence limits, or why no change survived.
+    basis, spend, delivery location and evidence limits, or why no change survived. When the
+    delivered or recommended candidate changes how much work each run does, report its measured
+    cost and duration per run next to the baseline's, or say they were not measured.
   - When the agreement is exploration only, report what was learned and what would need further
     verification without claiming an accepted improvement. Preserve the incumbent when acceptance
     is not established; promising candidates can remain available for follow-up.
@@ -143,7 +147,11 @@ suggested methods to the request while preserving authorization and honest evide
   once agreed), with comparable measurements restored before reuse. A score alone does not
   establish a test defect. No change kept is a valid result.
 
-## Choosing among candidates
+## Proposing and choosing candidates
 
-For several alternatives, follow [candidate-selection](references/candidate-selection.md). When what to investigate
-next is unclear, [prioritization](references/prioritization.md) offers an optional suggestion.
+To widen the options before choosing a candidate, and when no proposal is ready, follow
+[Generate and diversify proposals](references/improve-loop.md#generate-and-diversify-proposals). Challenge a new
+mechanism before building it (improve-loop, *Diagnosing and proposing changes*). For changes to
+instructions a model reads, follow [prompting](references/prompting.md). For several alternatives,
+follow [candidate-selection](references/candidate-selection.md). When what to investigate next is unclear,
+[prioritization](references/prioritization.md) offers an optional suggestion.

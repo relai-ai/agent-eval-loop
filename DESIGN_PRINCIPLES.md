@@ -211,8 +211,10 @@ Distinguish an ineffective mechanism from an implementation that never exercised
 ### 31. Continue while there is a credible learning opportunity
 
 Further work should have a useful hypothesis, new evidence, or a meaningful measurement
-opportunity within budget. Stop when those opportunities are exhausted and explain what
-would enable progress.
+opportunity within budget. When resources remain and no hypothesis is ready, look for one before
+stopping: new evidence, unexplored mechanisms and outside knowledge are learning opportunities.
+Stopping with resources left needs a stated reason. Explain what was established and what would
+enable progress.
 
 ## Respect trust, resources, and team ownership
 
