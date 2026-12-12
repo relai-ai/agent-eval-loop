@@ -1,8 +1,8 @@
 # Changing instructions given to a model
 
-Use when a candidate changes a prompt, system message, tool description or other instruction that
-a model reads. The [improve-loop](improve-loop.md) rules on diagnosis, proposals, bundles and
-acceptance still apply.
+Use when a candidate changes a prompt, system message, tool description or other instruction that a
+model reads, or when probing why the model makes a decision. The [improve-loop](improve-loop.md)
+rules on diagnosis, proposals, bundles and acceptance still apply.
 
 ## Learn how the model responds to instructions
 
@@ -24,6 +24,8 @@ reuse it.
   moment, block an action), prefer that to asking the model to remember it.
 - Prefer a minimal diff, and try removing instructions as well as adding them; shorter prompts
   sometimes work better.
+- When the model shows little reasoning before acting, test instructions that have it state the
+  general rule or the expected behavior before it acts.
 - Settings, instruction wording and selection steps can interact. Measure the combination you
   intend to keep rather than assuming individually helpful changes add up.
 
@@ -45,3 +47,22 @@ wrapper, or another helper that reads credentials itself ([Secrets](../../start/
 so you never read secret values and the spend is recorded where the agreement expects it. Their
 coverage under the allowance is settled with the improvement agreement (the improve skill,
 *Resources*); when an existing agreement does not cover them, ask before the first such call.
+
+## Probe a decision
+
+To learn why the model makes a decision, as well as whether an instruction changes it, use the
+same replay setup and the same evidence and spend rules:
+
+- **Vary the input.** Replay the decision point with one change at a time: add or remove a piece
+  of information, show related code or test results, remove a misleading test, or reorder the
+  context. The changes that alter the decision show what it depends on. An oracle replay supplies
+  the information a correct decision needs, for example where a related defect is, taken only
+  from permitted development evidence. If the decision then changes, the gap is information; next
+  ask whether an in-scope change could obtain it on the normal path without evaluation answers.
+  If the decision does not change, that supports a limit of the model.
+- **Ask for the rationale.** In a branch of the same context, after the decision, ask a
+  contrastive question: why it chose this action rather than a specific alternative. Sample the
+  answer several times.
+
+A model's explanation of its own choice can be reconstructed after the fact and may not name the
+real cause. Use rationales to form hypotheses, and test each by changing the input it points to.
