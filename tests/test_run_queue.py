@@ -71,13 +71,13 @@ class RunQueueTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.repo.close()
 
-    def queue(self, *args: str, modes: dict | None = None) -> subprocess.CompletedProcess:
+    def queue(self, *args: str, modes: dict | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
         if modes is not None:
             self.modes.write_text(json.dumps(modes))
         extra = ["--harbor", f"{sys.executable} {self.fake}", "--poll", "0.05"] if args[0] == "run" else []
         path = self.repo.relai / "bin" / "run_queue.py"
         return subprocess.run([sys.executable, str(path), str(self.run_dir), *args, *extra], capture_output=True,
-                              text=True, cwd=self.repo.root,
+                              text=True, cwd=self.repo.root, timeout=timeout,
                               env={"PATH": "/usr/bin:/bin", "FAKE_LOG": str(self.log), "FAKE_MODES": str(self.modes),
                                    "HOME": str(self.repo.root)})
 
@@ -166,6 +166,23 @@ class RunQueueTest(unittest.TestCase):
         (self.run_dir / "queue.json").unlink()
         bad = self.queue("init", "--tasks", str(self.tasks[0]), "--agents", "gemini")
         self.assertIn("are not ids of [[coding_evals.agents]]", bad.stderr)
+
+    def test_a_removed_agent_is_skipped_once_and_can_resume_when_restored(self):
+        self.init("--parallel", "2")
+        self.repo.write("relai/relai.toml", RELAI_TOML.split('[[coding_evals.agents]]\nid = "codex"')[0])
+        ran = self.queue("run", timeout=5)
+        self.assertEqual(ran.returncode, 1, ran.stdout + ran.stderr)
+        self.assertEqual(ran.stdout.count("agent codex is no longer in relai.toml"), 2, ran.stdout)
+        self.assertIn("2 of 4 pair(s) finished; 2 still missing trials", ran.stdout)
+        state = json.loads((self.run_dir / "queue.json").read_text())
+        skipped = [item for item in state["items"] if item["agent"] == "codex"]
+        self.assertTrue(all(item.get("skipped") == "agent removed from relai.toml" for item in skipped))
+        self.repo.write("relai/relai.toml", RELAI_TOML)
+        resumed = self.queue("run", timeout=5)
+        self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+        self.assertIn("4 of 4 pair(s) finished", resumed.stdout)
+        state = json.loads((self.run_dir / "queue.json").read_text())
+        self.assertTrue(all("skipped" not in item for item in state["items"]))
 
 
 if __name__ == "__main__":

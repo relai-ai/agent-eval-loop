@@ -174,6 +174,7 @@ def run(args, queue: Queue) -> int:
     logs.mkdir(exist_ok=True)
     running: dict = {}
     starts: dict = {}
+    skipped: set = set()
     failures = 0
     while True:
         for index, item in enumerate(state["items"]):
@@ -199,7 +200,7 @@ def run(args, queue: Queue) -> int:
         queue.save(state)
         pending = []
         for index, item in enumerate(state["items"]):
-            if index in running:
+            if index in running or index in skipped:
                 continue
             counts = pair_state(queue.run_dir, item, state["attempts"], state["max_retries"])
             if counts["missing"] and starts.get(index, 0) <= state["max_retries"] \
@@ -220,7 +221,9 @@ def run(args, queue: Queue) -> int:
                 print(f"error: agent {item['agent']} is no longer in relai.toml; skipping {item['key']}")
                 failures += 1
                 item["skipped"] = "agent removed from relai.toml"
+                skipped.add(index)
                 continue
+            item.pop("skipped", None)
             job = job_name(item)
             command = harbor_command(state, item, agent, job, counts["missing"], queue.run_dir, base)
             log = (logs / f"{job}.log").open("a", encoding="utf-8")
