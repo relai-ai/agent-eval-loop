@@ -536,6 +536,8 @@ def summarize(paths: list[Path], relai_dir: Path) -> dict:
         wrapped = str(entry["task_path"]).startswith("wrapped:")
         per_eval: dict[str, dict] = {}
         for rec in recs:
+            if rec["status"] == "runtime failure":
+                continue
             for ev_id, outcome in rec["evaluators"].items():
                 agg = per_eval.setdefault(ev_id, {"type": outcome["type"], "scores": [], "errors": 0, "pending": 0,
                                                   "criteria": {}})
@@ -617,6 +619,8 @@ def summarize(paths: list[Path], relai_dir: Path) -> dict:
             if parts else None
     run_criteria: dict[str, dict] = {}
     for rec in records:
+        if rec["status"] == "runtime failure":
+            continue
         for ev_id, outcome in rec["evaluators"].items():
             if outcome["state"] == "scored":
                 for criterion, value in (outcome.get("criteria") or {}).items():
