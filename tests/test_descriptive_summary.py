@@ -208,3 +208,33 @@ class DescriptiveSummaryTest(unittest.TestCase):
                 self.assertEqual(data['comparison']['rows'][0]['delta'], 1.0)
                 self.assertTrue(any('trajectory JSON' in w for w in data['warnings']['candidate']))
                 self.assertEqual(trajectory.read_text(), text)
+
+    def test_runtime_failures_are_excluded_from_evaluator_and_criteria_stats(self):
+        toml = self.task / 'task.toml'
+        toml.write_text(toml.read_text().replace('rubric = "tests/judge.md"\n',
+                                                 'rubric = "tests/judge.md"\ncriteria = ["clarity"]\n'))
+        job = harbor_job(self.repo.relai / 'work/runs', 'mixed', 3)
+        harbor_trial(job, 'scored', self.task, {'looks-up-order': 1.0}, feedback={'looks-up-order': 'ok'},
+                     judges={'explains': {'score': 1.0, 'feedback': 'ok',
+                                          'criteria': {'clarity': {'score': 1.0, 'feedback': 'clear'}}}})
+        harbor_trial(job, 'zero-token', self.task, {'looks-up-order': 0.0}, exception='AuthError',
+                     feedback={'looks-up-order': 'untouched'},
+                     usage={'n_input_tokens': 0, 'n_output_tokens': 0, 'cost_usd': 0.0},
+                     judges={'explains': {'score': 0.0, 'feedback': 'empty',
+                                          'criteria': {'clarity': {'score': 0.0, 'feedback': 'none'}}}})
+        harbor_trial(job, 'crashed', self.task, None, exception='AgentSetupError')
+        out = self.repo.root / 'summary.json'
+        result = self.repo.run('summarize.py', str(job), '--details', '--json', str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(out.read_text())['run']
+        test = data['tests']['tests/orders']
+        self.assertEqual(test['status_counts']['scored'], 1)
+        self.assertEqual(test['status_counts']['runtime failure'], 2)
+        self.assertEqual(test['evaluators']['looks-up-order']['n'], 1)
+        self.assertEqual(test['evaluators']['looks-up-order']['mean'], 1.0)
+        self.assertEqual(test['evaluators']['looks-up-order']['errors'], 0)
+        self.assertEqual(test['evaluators']['explains']['n'], 1)
+        self.assertEqual(test['evaluators']['explains']['mean'], 1.0)
+        self.assertEqual(test['evaluators']['explains']['pending'], 0)
+        self.assertEqual(test['evaluators']['explains']['criteria']['clarity'], {'n': 1, 'mean': 1.0, 'none': 0})
+        self.assertEqual(data['criteria']['explains']['clarity'], {'n': 1, 'mean': 1.0, 'none': 0})
