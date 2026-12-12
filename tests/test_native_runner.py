@@ -112,6 +112,50 @@ class NativeRunnerTest(unittest.TestCase):
         scored = json.loads(path.read_text())["run"]["tests"]["tests/orders"]
         self.assertEqual(scored["mean"], 1.0)
 
+    def test_evaluator_definitions_preserve_criteria_inputs_and_trajectory_for_summarize(self):
+        task_toml = self.task / "task.toml"
+        task_toml.write_text(
+            '[metadata.relai]\nid = "orders"\nbehavior = "Answers the request."\ncovers = []\n'
+            'split = "development"\nagent_neutral = true\n\n'
+            '[metadata.relai.services]\nprimary = "explains"\n\n'
+            '[[metadata.relai.evaluators]]\nid = "verified"\ntype = "code"\nmethod = "exact"\n'
+            'criterion = "Checks trajectory."\ntrajectory = true\nmin_score = 0.0\nmax_score = 1.0\n\n'
+            '[[metadata.relai.evaluators]]\nid = "explains"\ntype = "judge"\nmethod = "semantic"\n'
+            'criterion = "Explains the answer."\nrubric = "tests/judge.md"\n'
+            'inputs = ["verifier/reply.txt"]\ncriteria = ["clarity"]\nmin_score = 0.0\nmax_score = 1.0\n')
+        self.repo.write(
+            "relai/harness/run_trial.py",
+            'import json, sys\nfrom pathlib import Path\n'
+            'trial_dir = Path(sys.argv[2])\n'
+            '(trial_dir / "verifier" / "reply.txt").write_text("shipped\\n")\n'
+            '(trial_dir / "verifier" / "reward.json").write_text("{}")\n'
+            '(trial_dir / "verifier" / "feedback.json").write_text("{}")\n'
+            '(trial_dir / "judges").mkdir(exist_ok=True)\n'
+            '(trial_dir / "judges" / "explains.json").write_text(json.dumps('
+            '{"score": 1.0, "feedback": "ok", "criteria": {"clarity": {"score": 1.0, "feedback": "clear"}}}))\n')
+        result = self.runner()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        trial_dir, trial = self.trials()[(str(self.task), 1)]
+        self.assertEqual(trial["evaluator_definitions"], [
+            {"id": "verified", "type": "code", "min_score": 0.0, "max_score": 1.0, "trajectory": True},
+            {"id": "explains", "type": "judge", "min_score": 0.0, "max_score": 1.0,
+             "criteria": ["clarity"], "inputs": ["verifier/reply.txt"]}])
+        summary_path = self.repo.root / "summary.json"
+        summary = self.repo.run("summarize.py", str(self.out), "--json", str(summary_path))
+        self.assertEqual(summary.returncode, 0, summary.stderr)
+        run = json.loads(summary_path.read_text())["run"]
+        test = run["tests"]["tests/orders"]
+        self.assertEqual(test["status_counts"]["scored"], 1)
+        self.assertEqual(test["trials"][0]["evaluators"]["verified"]["state"], "not recorded")
+        self.assertEqual(test["trials"][0]["evaluators"]["explains"]["state"], "scored")
+        self.assertEqual(run["criteria"]["explains"]["clarity"], {"n": 1, "mean": 1.0, "none": 0})
+        (trial_dir / "verifier" / "reply.txt").unlink()
+        summary = self.repo.run("summarize.py", str(self.out), "--json", str(summary_path))
+        self.assertEqual(summary.returncode, 0, summary.stderr)
+        missing = json.loads(summary_path.read_text())["run"]["tests"]["tests/orders"]["trials"][0]
+        self.assertEqual(missing["evaluators"]["explains"]["state"], "error")
+        self.assertIn("verifier/reply.txt", missing["evaluators"]["explains"]["message"])
+
     def test_stale_files_from_an_interrupted_trial_are_not_scored(self):
         self.runner()
         trial_dir, _ = self.trials()[(str(self.task), 1)]
