@@ -25,7 +25,9 @@ ignore_changes, or the profile stops creating them.
 --plan prints the steps and runs nothing. Otherwise it writes relai/work/profiles/<key>.json with the
 profile's digest, the commit and every result. The source repository is never changed: the check works from
 a bare copy under relai/work/screening/<key>/repo.git, which screen.py shares. It needs git and a docker- or
-podman-compatible container engine, removes its containers and images, and calls no model. Install and the
+podman-compatible container engine, removes its containers and images (also on Ctrl-C or SIGTERM; after a
+kill -9 or a crash, remove `relai-controls-*` containers and `relai-prepared-*` images by hand), and calls no
+model. Install and the
 commands are the repository's own code: they run only inside the container.
 """
 
@@ -44,7 +46,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import REPO_KEY_RE, evals_config, fail, load_profile, profile_digest, profile_dir, relai_root, repo_root
+from _common import REPO_KEY_RE, evals_config, exit_on_sigterm, fail, load_profile, profile_digest, profile_dir, relai_root, repo_root
 from controls import Engine, find_engine
 
 INSTALL_TIMEOUT = 3600
@@ -70,13 +72,17 @@ def repo_location(relai_dir: Path, key: str) -> str:
 
 def source_repo(relai_dir: Path, key: str, fetch: bool = True) -> Path:
     """A bare copy of the repository under work/screening/<key>/repo.git, fetched from its recorded location."""
+    import fcntl
     git_dir = relai_dir / "work" / "screening" / key / "repo.git"
     location = repo_location(relai_dir, key)
-    if not git_dir.is_dir():
-        git_dir.parent.mkdir(parents=True, exist_ok=True)
-        git("clone", "--quiet", "--bare", "--", location, str(git_dir))
-    elif fetch:
-        git("fetch", "--quiet", "--prune", "--", location, "+refs/heads/*:refs/heads/*", cwd=git_dir)
+    git_dir.parent.mkdir(parents=True, exist_ok=True)
+    with open(git_dir.parent / "repo.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not (git_dir / "HEAD").is_file():
+            shutil.rmtree(git_dir, ignore_errors=True)
+            git("clone", "--quiet", "--bare", "--", location, str(git_dir))
+        elif fetch:
+            git("fetch", "--quiet", "--prune", "--", location, "+refs/heads/*:refs/heads/*", cwd=git_dir)
     return git_dir
 
 
@@ -190,6 +196,7 @@ def main() -> int:
     parser.add_argument("--engine", help="the container CLI (default: docker, else podman)")
     parser.add_argument("--relai-dir")
     args = parser.parse_args()
+    exit_on_sigterm()
     relai_dir = relai_root(args.relai_dir)
     if not REPO_KEY_RE.match(args.key):
         parser.error(f"{args.key!r} is not a repository key")

@@ -58,7 +58,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import DEFAULT_TEST_GLOBS, REPO_KEY_RE, fail, is_test_path, load_json, load_profile, relai_root
+from _common import DEFAULT_TEST_GLOBS, REPO_KEY_RE, exit_on_sigterm, fail, is_test_path, load_json, load_profile, relai_root
 from controls import find_engine
 from repo_profile import branch_tip, checkout, git, prepare, source_repo
 
@@ -426,6 +426,7 @@ def main() -> int:
         parser.error(f"{args.key!r} is not a repository key")
     if not shutil.which("git"):
         fail("git is not on PATH")
+    exit_on_sigterm()
     relai_dir = relai_root(args.relai_dir)
     handlers = {"inventory": inventory, "add": add, "replay": replay, "case": case, "verdict": verdict,
                 "show": show, "status": status}

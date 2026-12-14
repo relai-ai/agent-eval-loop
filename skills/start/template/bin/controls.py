@@ -55,7 +55,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (
-    HIDING_METHODS, controls_record, declared_evaluators, dir_digest, fail, load_controls, load_json, load_toml,
+    HIDING_METHODS, controls_record, declared_evaluators, dir_digest, exit_on_sigterm, fail, load_controls, load_json, load_toml,
     relai_root, test_key,
 )
 
@@ -307,6 +307,7 @@ def main() -> int:
             if control.get("script"):
                 print("    " + control["script"].replace("\n", "\n    "))
         return 0
+    exit_on_sigterm()
     engine = find_engine(args.engine)
     digest = dir_digest(task)
     image = f"relai-controls-{task.name}:{digest[:12]}"

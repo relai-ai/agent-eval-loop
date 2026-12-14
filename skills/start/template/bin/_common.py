@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import signal
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -539,6 +540,13 @@ def normalized(score: float, low: float, high: float) -> float:
     if high == low:
         return 1.0 if score >= high else 0.0
     return min(1.0, max(0.0, (score - low) / (high - low)))
+
+
+def exit_on_sigterm() -> None:
+    """Turn SIGTERM into a normal exit (status 143), so cleanup that runs on Ctrl-C runs then too."""
+    def stop(signum, frame):
+        sys.exit(128 + signum)
+    signal.signal(signal.SIGTERM, stop)
 
 
 def fail(message: str) -> None:

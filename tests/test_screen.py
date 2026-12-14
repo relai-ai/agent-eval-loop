@@ -8,10 +8,13 @@ from __future__ import annotations
 import getpass
 import importlib.util
 import json
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from argparse import Namespace
@@ -228,6 +231,36 @@ class ScreeningTest(unittest.TestCase):
         refused = self.run_screen("replay", "pr-15")
         self.assertEqual(refused.returncode, 2)
         self.assertIn("nothing to run", refused.stderr)
+
+    def test_two_first_runs_at_once_share_one_copy_of_the_repository(self):
+        script = str(self.project.relai / "bin" / "screen.py")
+        runs = [subprocess.Popen([sys.executable, script, "calc", "inventory"], cwd=self.project.root,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(4)]
+        finished = [(run.wait(), run.communicate()[1]) for run in runs]
+        self.assertEqual([code for code, _ in finished], [0, 0, 0, 0], finished)
+        self.assertEqual(len(self.record()["candidates"]), 1)
+
+    def test_sigterm_during_install_removes_the_container(self):
+        calls = self.tmp / "engine-calls.log"
+        engine = self.tmp / "fake-engine"
+        engine.write_text('#!/bin/bash\necho "$@" >> "$FAKE_ENGINE_LOG"\n'
+                          'case "$*" in *SLOW_INSTALL*) exec sleep 60;; esac\nexit 0\n')
+        engine.chmod(0o755)
+        self.project.write("relai/repos/calc/profile.toml",
+                           'image = "python:3.12-bookworm"\ninstall = "echo SLOW_INSTALL"\n')
+        run = subprocess.Popen([sys.executable, str(self.project.relai / "bin" / "repo_profile.py"), "calc",
+                                "--engine", str(engine)], cwd=self.project.root, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, env={**os.environ, "FAKE_ENGINE_LOG": str(calls)})
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not (calls.is_file() and "SLOW_INSTALL" in calls.read_text()):
+            time.sleep(0.1)
+        self.assertIn("SLOW_INSTALL", calls.read_text())
+        run.send_signal(signal.SIGTERM)
+        self.assertEqual(run.wait(timeout=30), 143)
+        run.communicate()
+        log = calls.read_text().splitlines()
+        started = next(line.split("--name ")[1].split()[0] for line in log if line.startswith("run "))
+        self.assertIn(f"rm -f {started}", log)
 
     def test_replay_needs_a_profile_with_a_replay_command(self):
         self.run_screen("inventory")
