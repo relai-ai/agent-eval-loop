@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from argparse import Namespace
 from pathlib import Path
 
@@ -107,7 +108,7 @@ class ScreeningTest(unittest.TestCase):
         before = sh(self.src["repo"], "git", "status", "--porcelain")
         ran = self.run_screen("inventory")
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertIn("scanned 2 changes, added 1 candidates", ran.stdout)
+        self.assertIn("scanned 2 changes on main, added 1 candidates", ran.stdout)
         self.assertIn("skipped 1 with no test change", ran.stdout)
         [candidate] = self.record()["candidates"]
         self.assertEqual((candidate["id"], candidate["ref"], candidate["start"], candidate["fix"]),
@@ -180,6 +181,54 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual(self.screen.replay(args, self.project.relai), 1)
         self.assertFalse(self.record()["candidates"][0]["replayed"]["start_fails"])
 
+    def test_inventory_reads_the_named_branch_and_survives_odd_commit_subjects(self):
+        repo = self.src["repo"]
+        sh(repo, "git", "checkout", "-q", "-b", "wip")
+        (repo / "calc.py").write_text(CALC + "\n\ndef triple(a):\n    return a * 3\n")
+        (repo / "tests" / "test_triple.py").write_text("from calc import triple\n\n\ndef test_triple():\n    assert triple(1) == 3\n")
+        sh(repo, "git", "add", "-A")
+        sh(repo, "git", "commit", "-qm", "Add triple\u2028with a line separator (#14)")
+        self.assertIn("on wip, added 2 candidates", self.run_screen("inventory").stdout)
+        sh(repo, "git", "checkout", "-q", "main")
+        self.assertIn("on main, added 0 candidates (1 already recorded", self.run_screen("inventory").stdout)
+        self.assertIn("on main,", self.run_screen("inventory", "--branch", "main").stdout)
+        missing = self.run_screen("inventory", "--branch", "gone")
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("has no branch 'gone'", missing.stderr)
+
+    def test_add_refuses_a_range_already_recorded_and_reads_a_bare_number_as_a_reference(self):
+        first = self.run_screen("add", "--start", self.src["start"], "--fix", self.src["fix"], "--ref", "4521")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(self.record()["candidates"][0]["id"], "pr-4521")
+        again = self.run_screen("add", "--start", self.src["start"], "--fix", self.src["fix"])
+        self.assertEqual(again.returncode, 2)
+        self.assertIn("already has this range as pr-4521", again.stderr)
+
+    @unittest.skipUnless(have_pytest(), "pytest is not installed")
+    def test_replay_runs_only_runnable_test_files_and_ignores_the_users_diff_settings(self):
+        repo = self.src["repo"]
+        (repo / "calc.py").write_text(CALC.replace("return a + b", "return a + b + 0"))
+        (repo / "tests" / "data.json").write_text("{}\n")
+        (repo / "tests" / "test_data.py").write_text("from calc import add\n\n\ndef test_zero():\n    assert add(0, 0) == 1\n")
+        sh(repo, "git", "add", "-A")
+        sh(repo, "git", "commit", "-qm", "Change add with a fixture (#15)")
+        self.profile('replay_globs = ["tests/**/test_*.py", "tests/test_*.py"]')
+        self.run_screen("inventory")
+        config = self.tmp / "gitconfig"
+        config.write_text("[diff]\n\tnoprefix = true\n[color]\n\tdiff = always\n")
+        args = Namespace(key="calc", id="pr-15", attempt=None, engine=None)
+        with unittest.mock.patch.dict("os.environ", {"GIT_CONFIG_GLOBAL": str(config)}):
+            self.screen.replay(args, self.project.relai)
+        candidate = next(c for c in self.record()["candidates"] if c["id"] == "pr-15")
+        self.assertEqual(candidate["tests"], ["tests/data.json", "tests/test_data.py"])
+        self.assertTrue(candidate["replays"]["fix"]["applied"])
+        self.assertNotIn("data.json", candidate["replayed"]["command"])
+        self.assertIn("tests/test_data.py", candidate["replayed"]["command"])
+        self.profile('replay_globs = ["nothing/**"]')
+        refused = self.run_screen("replay", "pr-15")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("nothing to run", refused.stderr)
+
     def test_replay_needs_a_profile_with_a_replay_command(self):
         self.run_screen("inventory")
         ran = self.run_screen("replay", "pr-12")
@@ -192,6 +241,7 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual(self.run_screen(*case, "--determined-by", "review").returncode, 0)
         refused = self.run_screen("verdict", "pr-12", "keep", "--reason", "clear request")
         self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(refused.returncode, 1)
         self.assertIn("case(s) 1 grade behavior that nothing at the start commit determines", refused.stderr)
         self.assertEqual(self.record()["candidates"][0]["state"], "inventoried")
         self.run_screen(*case, "--determined-by", "review", "--resolution", "stated-in-request", "--number", "1")
@@ -218,7 +268,7 @@ class ScreeningTest(unittest.TestCase):
     def test_the_profile_check_fails_on_a_hang_and_reports_unstable_commands_and_left_files(self):
         self.profile('[commands]\n'
                      'lint = { command = "mkdir -p .lint_cache && echo \'*\' > .lint_cache/.gitignore" }\n'
-                     'flaky = { command = "test -e ran.once || { touch ran.once; exit 1; }" }\n'
+                     f'flaky = {{ command = "test -e {self.tmp}/ran.once || {{ touch {self.tmp}/ran.once; exit 1; }}" }}\n'
                      'hangs = { command = "sleep 5", timeout_sec = 1 }\n')
         profile, problems = self.repo_profile.load_profile(self.project.relai, "calc")
         self.assertEqual(problems, [])
@@ -228,8 +278,8 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual(outcome["failed"], ["hangs did not finish within 1 s offline"])
         self.assertEqual([run["exit"] for run in outcome["commands"]["flaky"]["runs"]], [1, 0])
         self.assertEqual(outcome["left_by_install"], ["?? installed.marker"])
-        self.assertIn("!! .lint_cache/", outcome["left_by_commands"])
-        self.assertEqual(self.engine.networks, [True, False])
+        self.assertEqual(outcome["left_by_commands"], ["!! .lint_cache/"])
+        self.assertEqual(self.engine.networks, [True] + [False] * 7)
 
     def test_check_task_notes_what_an_instruction_gives_away_and_a_changed_profile(self):
         task = fill_task(self.project, self.src, make_bundle(self.src, self.tmp / "repo.bundle"))

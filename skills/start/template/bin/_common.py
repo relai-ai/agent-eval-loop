@@ -482,7 +482,7 @@ def load_profile(relai_dir: Path, key: str) -> tuple[dict, list[str]]:
     image, dockerfile = raw.get("image"), raw.get("dockerfile")
     if bool(image) == bool(dockerfile) or not isinstance(image or dockerfile, str):
         problems.append("give exactly one of image (a pinned base image) or dockerfile (a file beside profile.toml)")
-    elif dockerfile and (".." in Path(dockerfile).parts or not (path.parent / dockerfile).is_file()):
+    elif dockerfile and (Path(dockerfile).name != dockerfile or not (path.parent / dockerfile).is_file()):
         problems.append(f"dockerfile {dockerfile!r} is not a file beside profile.toml")
     for name in ("workspace", "user", "install", "replay"):
         if name in raw and not (isinstance(raw[name], str) and raw[name].strip()):
@@ -491,6 +491,16 @@ def load_profile(relai_dir: Path, key: str) -> tuple[dict, list[str]]:
     if not (isinstance(globs, list) and globs and all(isinstance(g, str) and g for g in globs)):
         problems.append("test_globs must be a list of path globs")
         globs = list(DEFAULT_TEST_GLOBS)
+    replay_globs = raw.get("replay_globs", globs)
+    if not (isinstance(replay_globs, list) and replay_globs and all(isinstance(g, str) and g for g in replay_globs)):
+        problems.append("replay_globs must be a list of path globs")
+        replay_globs = globs
+
+    def seconds(value, where: str):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            problems.append(f"{where} must be a positive number of seconds")
+            return PROFILE_COMMAND_TIMEOUT
+        return value
     env = raw.get("env", {})
     if not (isinstance(env, dict) and all(isinstance(v, str) for v in env.values())):
         problems.append("[env] must map variable names to strings")
@@ -498,7 +508,9 @@ def load_profile(relai_dir: Path, key: str) -> tuple[dict, list[str]]:
     commands = {}
     for name, value in (raw.get("commands") or {}).items() if isinstance(raw.get("commands", {}), dict) else []:
         if isinstance(value, dict) and isinstance(value.get("command"), str) and value["command"].strip():
-            commands[name] = {"command": value["command"], "timeout_sec": value.get("timeout_sec", PROFILE_COMMAND_TIMEOUT)}
+            commands[name] = {"command": value["command"],
+                              "timeout_sec": seconds(value.get("timeout_sec", PROFILE_COMMAND_TIMEOUT),
+                                                     f"[commands].{name}.timeout_sec")}
         else:
             problems.append(f'[commands].{name} must be {{ command = "...", timeout_sec = n }}')
     if not isinstance(raw.get("commands", {}), dict):
@@ -508,7 +520,9 @@ def load_profile(relai_dir: Path, key: str) -> tuple[dict, list[str]]:
         problems.append("known_failures must be a list of strings")
     profile = {"image": image, "dockerfile": dockerfile, "workspace": raw.get("workspace", "/app"),
                "user": raw.get("user", "root"), "install": raw.get("install"), "replay": raw.get("replay"),
-               "replay_timeout_sec": raw.get("replay_timeout_sec", PROFILE_COMMAND_TIMEOUT), "test_globs": globs,
+               "replay_timeout_sec": seconds(raw.get("replay_timeout_sec", PROFILE_COMMAND_TIMEOUT),
+                                             "replay_timeout_sec"),
+               "test_globs": globs, "replay_globs": replay_globs,
                "env": env, "commands": commands, "known_failures": known if isinstance(known, list) else []}
     return profile, problems
 

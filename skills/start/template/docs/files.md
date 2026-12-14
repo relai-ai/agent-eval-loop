@@ -231,6 +231,7 @@ user = "root"                        # default: the user install and the command
 install = "pip install -r requirements.txt"      # runs with the network on
 test_globs = ["tests/**"]            # which changed files are tests; default: common test folders and file names
 replay = "python -m pytest -q {tests}"           # for screen.py replay: {tests} is the fix's test files
+# replay_globs = ["tests/**/test_*.py"]          # optional: which of those files the command can run; default: test_globs
 replay_timeout_sec = 900             # default
 known_failures = ["tests/test_dns.py::test_lookup: needs the network"]   # tests that fail or flake at the start, with the reason
 

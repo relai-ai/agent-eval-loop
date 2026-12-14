@@ -74,10 +74,11 @@ it or the task should be replaced, so the user approves the list knowing.
 A hidden test may grade behavior the request does not state when the documentation, existing
 tests or code at the start commit determine it, even when finding it means reading internals.
 It may not grade, unstated, behavior that nothing at the start determines: a design choice first
-made in review, or a case that contradicts a visible test. For such a case, state the behavior
-in the request, drop the case, or drop the candidate. For each behavior that separates the fix
-from the start or from an earlier attempt, record where it is determined, with the quoted line
-or path (`screen.py case`, or the task record). An independent reviewer checks these records
+made in review, or a case that contradicts a visible test. Show such a case as a finding above,
+with the choice it leaves: drop the case, add the behavior to the request (in the marked
+maintainer line of *A pull request*, or by writing a `symptom` request), or replace the task.
+For each behavior that separates the fix from the start or from an earlier attempt, record where
+it is determined, with the quoted line or path (`screen.py case`, or the task record). An independent reviewer checks these records
 before building ([review](review-coding-task.md), *Before building*) for candidates with an
 earlier attempt or a request you wrote or changed; the user can decline that review.
 

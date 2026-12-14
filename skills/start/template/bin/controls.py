@@ -73,8 +73,10 @@ class Engine:
     def call(self, *args: str, timeout: float | None = None) -> tuple[int | None, str]:
         try:
             proc = subprocess.run([self.cli, *args], capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return None, f"timed out after {timeout} s"
+        except subprocess.TimeoutExpired as exc:
+            partial = "".join(part.decode(errors="replace") if isinstance(part, bytes) else part or ""
+                              for part in (exc.stdout, exc.stderr))
+            return None, f"{partial}\ntimed out after {timeout} s".lstrip("\n")
         return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
     def build(self, context: Path, tag: str) -> None:
