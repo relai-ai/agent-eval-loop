@@ -9,11 +9,12 @@ rules on diagnosis, proposals, bundles and acceptance still apply.
 Models differ in how they follow instructions: where an instruction is most effective (system
 message, task message, or text injected later), how long they keep following it, whether they
 follow numbered procedures or copy examples literally, and which formats they expect for tools.
-When a change depends on how this model treats instructions and the project has no record of it,
-read the model's documentation (its model card, the provider's prompting guide and model page),
-and consider a few single-call probes: one request with a short instruction in different
-positions or forms. Record what you learn in the project's knowledge records so later rounds
-reuse it.
+Before the first candidate, unless the project already records it, write a short profile of each
+model the agent uses. Read the model's documentation (its model card, the provider's prompting
+guide and model page) when web access is available and permitted, and run a few single-call
+probes: one request with a short instruction in different positions or forms. Record the profile
+in the project's knowledge records (for example `records/improve/notes.md`) so later rounds and
+challengers reuse it, and extend it when a change depends on a behavior it does not cover.
 
 ## Write instructions that change behavior
 
@@ -31,15 +32,19 @@ reuse it.
 
 ## Check compliance before measuring benefit
 
-Before spending on behavioral comparisons, check that the model follows the new instruction.
-Read the decision points in a few trajectories from a small run, or replay them:
+Confirming that a mechanism fires before a measured comparison
+([improve-loop](improve-loop.md#before-a-measured-comparison)) means, for an instruction, checking
+that the model follows it. Read the decision points in the trajectories of a staged subset chosen
+in advance, or replay them:
 
 - **Decision-point replay.** Take a development trajectory up to the step where behavior should
   change, keep that context fixed, and sample only the next model call under each instruction
   variant, several times each. Compare how often the next action changes. One call costs far
   less than a full run, so replays can screen wording, position and length cheaply. A replay
   that does not reproduce the harness's full context (its prompts, tool definitions and
-  settings) screens wording only.
+  settings) screens wording only. Build the replay helper once and reuse it across rounds: from a
+  recorded development trajectory, it rebuilds what the harness sent at a chosen step, sends one
+  call with a variant, and records the response and spend.
 
 Compliance is a prerequisite; confirm a benefit with behavioral runs. Use only development
 trajectories for replays. Make probe and replay calls through the project's runner or model

@@ -91,7 +91,9 @@ The native Claude Code and Codex installs include optional hooks, active once th
 (Codex asks you to trust them first). They do nothing outside a project with a `relai/` folder.
 Before an edit to a frozen test, Claude Code asks you; Codex cannot ask from a hook, so it warns the
 coding agent instead. After an edit under `relai/`, the project's checkers run and report problems
-to the agent. To turn them off, decline to trust them in Codex, or disable the plugin
+to the agent. When the host summarizes earlier context in a project with improvement records, a
+hook points the agent back to its checkpoint and the `improve` skill; Claude Code also asks its
+summary to keep the current step. To turn them off, decline to trust them in Codex, or disable the plugin
 (`claude plugin disable relai@agent-eval-loop`); Claude Code's `disableAllHooks` setting also works
 but turns off every hook. The guarantees they surface still hold through the checkers.
 

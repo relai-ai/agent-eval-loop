@@ -417,6 +417,18 @@ targeted and checked; the before and after scores from comparable runs; the verd
 rejected, or left for review) with the reason. A rejected change stays recorded so nobody
 retries it blindly.
 
+An entry for a candidate measured under the `improve` skill also has these labeled lines, written
+before its measured comparison and checked by `check_candidate.py`. A value may instead give the
+reason an item does not apply.
+
+- `- Plan:` the decision point, the predicted change, how many targeted failures it could change at
+  best, and the evidence that would show the plan wrong.
+- `- Challenge:` who challenged it, whether it was independent, any search, and the outcome.
+- `- Fires:` the signal that shows the mechanism was used, its rate for the candidate and the
+  incumbent, and whether replays, trajectories or logs showed it (a model or settings swap fires
+  by construction).
+- `- Detectable:` the predicted effect and what the planned selection and repetitions can resolve.
+
 ## `decisions.md` and `UPSTREAM.md`
 
 `decisions.md` is one line per decision, newest last:
@@ -511,7 +523,10 @@ and keep protected assessment contents out. Raw runs, candidates and scratch sta
   scope, the selection rule when several candidates compete, `budget_usd` and `since` (an ISO
   date; the board counts spend from it). During a loop, use its contract instead of duplicating
   covered agreement or budget fields here.
-- `work/improve/state.json`: active experiment work, as a checkpoint for resuming.
+- `work/improve/state.json`: active experiment work, as a checkpoint for resuming and for
+  re-reading when earlier context was summarized: `phase`, `candidate`, `next_step`, `families`
+  (idea families tried and open), `resources_left` and `updated`. `resources_left` is a snapshot
+  as of `updated`; the agreement and the recorded spend are authoritative.
 - `records/improve/notes.md`: evidence-backed lessons, updated rather than appended.
 
 ## `records/loop/state.json`

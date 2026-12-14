@@ -131,8 +131,9 @@ verification, and measurement changes go through the locked kernel.
    incumbent runs or measure what is missing ([eval: measure](../eval/references/measure.md)). On
    benchmarks, use exact development selections (`benchmark.py batch --case-ids ...`) plus any
    agreed held-out sample; never the final split.
-5. **Experiment** as [improve: improve-loop](../improve/references/improve-loop.md) describes; alternatives
-   follow its candidate-selection reference.
+5. **Experiment** as [improve: improve-loop](../improve/references/improve-loop.md) describes,
+   following the improve skill's [At each moment of measured work](../improve/SKILL.md#at-each-moment-of-measured-work);
+   alternatives follow its candidate-selection reference.
 6. **Verify the delivered candidate** with comparable before/after evidence and a fresh review of
    the actual delivered diff.
 7. **Accept or roll back** by the improve loop's acceptance rule, judged over the
@@ -155,5 +156,6 @@ or no worthwhile authorized experiment remains after generating proposals; stopp
 left follows [improve-loop](../improve/references/improve-loop.md#record-learn-and-decide-what-comes-next),
 including its stated reason. Outside watch mode, do not start a new iteration
 on unchanged inputs merely to evade a round cap. Stalls, extensions and recovery after
-interruption follow [improve: improve-loop](../improve/references/improve-loop.md); `state.json` is an
+interruption follow [improve: improve-loop](../improve/references/improve-loop.md), and after earlier
+context was summarized, re-read the improve skill's *At each moment of measured work*; `state.json` is an
 orchestration summary, never evidence that a candidate ran or was accepted.

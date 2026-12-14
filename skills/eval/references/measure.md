@@ -107,7 +107,8 @@ attempts, find which cases vary; cases that always pass or always fail give litt
 a small change on their own. Estimate whether the planned selection and repetitions could
 distinguish the meaningful change from noise. If they cannot, change the selection (for example
 the varying cases plus regression checks), the repetitions, or the claim before spending; prefer
-a design that can show a plausible effect over abandoning the question. When
+a design that can show a plausible effect over abandoning the question. For a comparison, record
+the predicted effect and what the planned design can resolve with the run's question. When
 you choose cases from baseline attempts, measure the baseline on them again or keep the attempts
 used for choosing out of the comparison, and keep any required complete-set selection.
 

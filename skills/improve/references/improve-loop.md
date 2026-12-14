@@ -101,8 +101,8 @@ choose the next useful action.
 After successful, mixed or unsuccessful experiments, choose among fresh exploratory or follow-up
 small-batch trace analysis, further synthesis, targeted behavioral comparisons, broader confirmation,
 candidate revision or stopping. Choose what could most usefully change the next decision for its
-cost within the remaining resources. Adapt the example's sequence; analysis need not precede every
-candidate.
+cost within the remaining resources. Adapt the example's sequence; broad analysis need not precede
+every candidate, apart from the steps the improve skill lists in *At each moment of measured work*.
 
 When you lack a promising hypothesis or keep returning to the same explanations, consider fresh
 exploratory small-batch trace analysis. Select underexplored cases, changed outcomes, contrasting
@@ -116,8 +116,8 @@ Trace analysis is one source of new proposals; [Generate and diversify proposals
 lists others.
 
 Explain consequential choices within existing authority without handing routine experiment selection
-back to the user. Apart from the challenge in *Diagnosing and proposing changes*, no fixed batch
-count, sequence, subagent requirement or analysis quota applies.
+back to the user. Apart from the steps the improve skill lists in *At each moment of measured work*,
+no fixed batch count, sequence, subagent requirement or analysis quota applies.
 Preserve the source references and distinctions needed for the next synthesis in existing work records.
 
 Pilot useful batch sizes on representative material when that could improve analysis within budget.
@@ -132,12 +132,38 @@ the summarizer only describes observations.
 Use relevant existing wiring and grader checks; investigate an implausible gain or disconnected
 mechanism before spending on more candidates. For configuration changes or expensive passes,
 a cheap premise probe can establish that the setting is accepted and the resolved scope matches
-what was authorized. Such a probe establishes wiring, not behavioral benefit. Before a broad run,
-consider a targeted behavioral comparison on cases the proposal should help and relevant regression
-cases. Choose repetitions and progression for the uncertainty and decision: inconclusive or mixed
-results may justify more investigation, a revision or a broader measurement with a stated rationale.
+what was authorized. Such a probe establishes wiring, not behavioral benefit. Before a measured
+comparison, follow [Before a measured comparison](#before-a-measured-comparison). Choose
+repetitions and progression for the uncertainty and decision: inconclusive or mixed results may
+justify more investigation, a revision or a broader measurement with a stated rationale.
 Reuse adequate prior checks. Diagnostic runs consume the agreed budget, and their selected scores
 do not estimate overall gains or replace required complete-set selection or final evaluation.
+
+### Before a measured comparison
+
+A comparison spends most of a candidate's budget, and it is wasted when the mechanism never
+engages or the design cannot show the effect. Before running one:
+
+1. **Confirm the mechanism fires.** Look for the signal the plan names (step 6 of
+   [Diagnosing and proposing changes](#diagnosing-and-proposing-changes)) in decision-point replays
+   ([prompting](prompting.md#check-compliance-before-measuring-benefit)) or in a staged run: run a
+   subset of the planned cases and attempts chosen in advance (not the first trials to finish),
+   read their trajectories without looking at their scores, and continue when the signal moves
+   from the incumbent's rate at the same decision in the direction the plan predicts. The staged
+   trials count toward the comparison only when the decision to continue did not depend on their
+   scores. When the signal does not appear, revise or drop the candidate before spending more.
+   For a deterministic code path, firing means the path ran on the target cases, shown by a log or
+   trace; a model or settings swap fires by construction, and its entry can say so. This check is
+   unnecessary when the mechanism has already been seen firing in this form, or the change only
+   repairs one that has.
+2. **Check what the comparison can detect,** and choose a selection and repetitions that can show
+   the predicted effect ([eval: measure](../../eval/references/measure.md#choose-measurement-effort-for-the-decision)).
+3. **Check the candidate's record.** Run `check_candidate.py <candidate>` from `relai/bin/`, or
+   the plugin's copy in [start/template/bin](../../start/template/bin/check_candidate.py) from the
+   project root when `relai/bin/` has none (Python 3.11+; pass `--changes` for another location).
+   Fill in what it reports missing, or give the reason an item does not apply. When the project
+   keeps its history in another format, record the four items there and note that the checker
+   does not apply.
 
 ## Generate and diversify proposals
 
@@ -145,7 +171,9 @@ The first ideas that come to mind tend to be generic: general workflow advice, a
 careful" or "verify" instructions, more attempts with a model judge, or more steps or time. They
 are legitimate, but when every candidate comes from such defaults the search stays narrow. Before
 choosing the next candidate, and whenever you lack a promising proposal, widen the options. Use
-the sources that fit the evidence and budget; none is mandatory:
+the sources that fit the evidence and budget. Apart from the probe in step 2 and the search in the
+step 7 challenge of [Diagnosing and proposing changes](#diagnosing-and-proposing-changes), none is
+mandatory:
 
 - **Contrasting runs.** For cases with mixed outcomes, compare a passing and a failing trajectory
   and find where they diverge.
@@ -192,7 +220,10 @@ the evidence.
    blockers from poor behavior, and a wrong answer from a right answer that never reached the
    output. Do not conclude a credential is missing from documentation alone. Keep what the runs
    show apart from what you infer. Most behavioral changes aim to shape the model's decisions:
-   when to stop, what to check, how far to generalize and which evidence to trust.
+   when to stop, what to check, how far to generalize and which evidence to trust. For a
+   behavioral failure, probe a decision point in the target trajectories before proposing a change
+   ([prompting](prompting.md#probe-a-decision)); when the harness's context cannot be rebuilt for a
+   replay, say so and compare contrasting runs instead.
 3. **Intent.** For each test, state what it literally checks, the broader user scenario it stands
    for, and the capability that is legitimately in scope for this agent. The test input is a
    probe, not the objective; aim at the scenario.
@@ -228,18 +259,23 @@ the evidence.
      (for example, whether a correct fix appeared in any attempt);
    - the files to change and the steps;
    - how the change becomes active (construction, registration, prompt assembly, caches, memory
-     loading) and what in a trajectory will show it was used;
+     loading), what in a trajectory or replay will show it was used, and how often the incumbent
+     shows the same signal at that decision;
+   - the effect you expect on the targeted measure, for checking what a comparison can detect;
    - the evidence that would show the plan is wrong, and when editing should stop;
    - for a risky change, a narrow way to switch it off.
-7. **Challenge** a new mechanism before building it. Give a reviewer with fresh context, such as
+7. **Challenge** each candidate before building it. Give a reviewer with fresh context, such as
    a subagent, the objective, scope and relevant development evidence, including contrasting cases
    you did not select, and have it propose its own change before it sees yours. Then have it
-   compare the two and name the earliest substantive disagreement. Keep, replace or merge the
-   proposal, and record the outcome with the plan. Without a fresh-context facility, write an
-   alternative proposal from the evidence before rereading yours, and record that the challenge
-   was not independent. If the reviewer reaches the same mechanism, also ask for its strongest
-   proposal from a different family. A revision that only repairs an implementation defect needs
-   no new challenge.
+   compare the two and name the earliest substantive disagreement. When web search is available
+   and permitted, the challenge also looks for published designs that address the same decision
+   point (*Outside knowledge* above), and checks the plan against the model profile
+   ([prompting](prompting.md#learn-how-the-model-responds-to-instructions)). Keep, replace or merge
+   the proposal, and record the outcome in the candidate's `changes.md` entry. Without a
+   fresh-context facility, write an alternative proposal from the evidence before rereading yours,
+   and record that the challenge was not independent. If the reviewer reaches the same mechanism,
+   also ask for its strongest proposal from a different family. A revision that only repairs an
+   implementation defect needs no new challenge.
 
 For a cost or latency objective, follow [cost-latency](cost-latency.md).
 
@@ -300,9 +336,12 @@ While authorized resources remain, continuing is the default. Lacking a ready pr
 reason to stop: generate new ones ([Generate and diversify proposals](#generate-and-diversify-proposals))
 and keep working. Common reasons to stop early are:
 
-- the agreed objective is met and confirmed;
+- the agreed objective is met and confirmed (when the objective is to maximize or minimize a
+  measure, acceptance does not meet it: the accepted candidate becomes the incumbent and work
+  continues within the agreement);
 - an agreed limit is reached, such as money, time, rounds, attempts or candidates;
-- the remaining resources cannot cover a useful measurement plus justified final verification;
+- the remaining resources cannot cover a useful measurement plus justified final verification,
+  shown with the observed costs of both and what remains;
 - a user decision or a measurement defect outside the agreement blocks all remaining work (pause
   only the affected work otherwise); or
 - the user asks you to stop.
@@ -323,6 +362,12 @@ justified final verification. Passing behavioral checks alone does not end resou
 Request an extension before exceeding authorization and explain what it would enable.
 
 ## Recover after interruption
+
+Long work can lose earlier context to summarization, a restarted session or a handoff to another
+agent. Keep the checkpoint (`work/improve/state.json`, `relai/docs/files.md`) current at each
+moment the improve skill lists. When earlier context was summarized or seems incomplete, re-read
+the checkpoint, the latest `changes.md` entries and the improve skill's section for the current
+moment, with the reference sections it links, before acting.
 
 The agreement establishes authorization, checkpoints describe active work, run artifacts establish
 what executed and scored, and decision history establishes acceptance. Notes hold hypotheses;
