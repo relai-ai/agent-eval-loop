@@ -1,0 +1,252 @@
+"""Tests for repo_profile.py (a repository profile checked in a container), screen.py (candidate inventory, replays,
+fairness cases and verdicts) and check_task.py's instruction and profile notices. Container runs go through a fake
+engine whose "container" is a local folder, so no container engine is needed; they need git and pytest.
+Run: python3 -m unittest discover -s tests"""
+
+from __future__ import annotations
+
+import getpass
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+
+from helpers import TEMPLATE, Repo
+from test_coding_evals import CALC, fill_task, have_pytest, make_bundle, make_source_repo, sh
+
+
+def load(name: str):
+    sys.path.insert(0, str(TEMPLATE / "bin"))
+    spec = importlib.util.spec_from_file_location(f"relai_{name}", TEMPLATE / "bin" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeEngine:
+    """Runs "container" commands on this machine: the workspace is a real folder, and an image is a copy of it."""
+
+    cli = "fake"
+
+    def __init__(self, workspace: Path, store: Path):
+        self.workspace, self.store, self.networks, self.removed_images = workspace, store, [], []
+
+    def start(self, image, cpus=None, memory_mb=None, network=False, env=None):
+        self.networks.append(network)
+        shutil.rmtree(self.workspace, ignore_errors=True)
+        saved = self.store / image.replace(":", "_")
+        if saved.is_dir():
+            shutil.copytree(saved, self.workspace, symlinks=True)
+        return "container"
+
+    def copy(self, name, source, dest):
+        skip = shutil.ignore_patterns(".git") if (Path(dest) / ".git").exists() else None
+        shutil.copytree(source, dest, symlinks=True, dirs_exist_ok=True, ignore=skip)
+
+    def run(self, name, script, user="root", workdir=None, timeout=None):
+        try:
+            ran = subprocess.run(["bash", "-c", script], cwd=workdir, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return None, "timed out"
+        return ran.returncode, ran.stdout + ran.stderr
+
+    def commit(self, name, tag):
+        shutil.copytree(self.workspace, self.store / tag.replace(":", "_"), symlinks=True)
+
+    def remove(self, name):
+        pass
+
+    def remove_image(self, tag):
+        self.removed_images.append(tag)
+
+
+class ScreeningTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="relai-screen-test-"))
+        self.src = make_source_repo(self.tmp)
+        self.project = Repo()
+        self.project.write("relai/relai.toml", f'[coding_evals]\nrepos = {{ calc = "{self.src["repo"]}" }}\n')
+        self.workspace = self.tmp / "container" / "app"
+        self.engine = FakeEngine(self.workspace, self.tmp / "images")
+        self.screen = load("screen")
+        self.repo_profile = load("repo_profile")
+        self.screen.find_engine = lambda requested: self.engine
+        self.repo_profile.find_engine = lambda requested: self.engine
+
+    def tearDown(self) -> None:
+        self.project.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def profile(self, extra: str = "") -> None:
+        python = f"{sys.executable} -m pytest -q -p no:cacheprovider"
+        self.project.write("relai/repos/calc/profile.toml", "\n".join([
+            'image = "python:3.12-bookworm"', f'workspace = "{self.workspace}"', f'user = "{getpass.getuser()}"',
+            'install = "touch installed.marker"', 'test_globs = ["tests/**"]', f'replay = "{python} {{tests}}"',
+            extra, ""]))
+
+    def run_screen(self, *args: str) -> subprocess.CompletedProcess:
+        return self.project.run("screen.py", "calc", *args)
+
+    def record(self) -> dict:
+        return json.loads((self.project.relai / "records" / "eval" / "screening" / "calc.json").read_text())
+
+    def attempt(self, body: str) -> str:
+        sh(self.src["repo"], "git", "checkout", "-q", "-b", f"attempt-{len(body)}", self.src["start"])
+        (self.src["repo"] / "calc.py").write_text(CALC.replace("    return sum(values) / len(values)\n", body))
+        sh(self.src["repo"], "git", "commit", "-qam", "An earlier attempt")
+        sha = sh(self.src["repo"], "git", "rev-parse", "HEAD")
+        sh(self.src["repo"], "git", "checkout", "-q", "main")
+        return sha
+
+    def test_inventory_keeps_changes_with_tests_and_other_files_and_adds_each_once(self):
+        before = sh(self.src["repo"], "git", "status", "--porcelain")
+        ran = self.run_screen("inventory")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertIn("scanned 2 changes, added 1 candidates", ran.stdout)
+        self.assertIn("skipped 1 with no test change", ran.stdout)
+        [candidate] = self.record()["candidates"]
+        self.assertEqual((candidate["id"], candidate["ref"], candidate["start"], candidate["fix"]),
+                         ("pr-12", "#12", self.src["start"], self.src["fix"]))
+        self.assertEqual((candidate["tests"], candidate["sources"], candidate["state"]),
+                         (["tests/test_mean.py"], ["calc.py"], "inventoried"))
+        again = self.run_screen("inventory")
+        self.assertIn("added 0 candidates (1 already recorded", again.stdout)
+        self.assertEqual(len(self.record()["candidates"]), 1)
+        self.assertEqual(sh(self.src["repo"], "git", "status", "--porcelain"), before)
+        self.assertEqual(sh(self.src["repo"], "git", "worktree", "list").count("\n"), 0)
+
+    def test_inventory_follows_the_first_parent_of_a_merge_commit(self):
+        repo = self.src["repo"]
+        sh(repo, "git", "checkout", "-q", "-b", "feature")
+        (repo / "calc.py").write_text(CALC + "\n\ndef double(a):\n    return a * 2\n")
+        sh(repo, "git", "commit", "-qam", "Add double")
+        (repo / "tests" / "test_double.py").write_text("from calc import double\n\n\ndef test_double():\n    assert double(2) == 4\n")
+        sh(repo, "git", "add", "-A")
+        sh(repo, "git", "commit", "-qm", "Test double")
+        sh(repo, "git", "checkout", "-q", "main")
+        sh(repo, "git", "merge", "-q", "--no-ff", "-m", "Merge pull request #13 from dev/feature", "feature")
+        self.run_screen("inventory")
+        merged = next(c for c in self.record()["candidates"] if c["id"] == "pr-13")
+        self.assertTrue(merged["merge_commit"])
+        self.assertEqual(merged["start"], self.src["fix"])
+        self.assertEqual((merged["tests"], merged["sources"]), (["tests/test_double.py"], ["calc.py"]))
+
+    def test_add_records_a_named_range_and_refuses_a_start_the_fix_does_not_descend_from(self):
+        ran = self.run_screen("add", "--start", self.src["start"], "--fix", self.src["fix"], "--id", "mean-empty")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(self.record()["candidates"][0]["id"], "mean-empty")
+        self.assertNotEqual(self.run_screen("add", "--start", self.src["start"], "--fix", self.src["fix"],
+                                            "--id", "mean-empty").returncode, 0)
+        backwards = self.run_screen("add", "--start", self.src["fix"], "--fix", self.src["start"])
+        self.assertNotEqual(backwards.returncode, 0)
+        self.assertIn("--start must be a commit the fix descends from", backwards.stderr)
+
+    @unittest.skipUnless(have_pytest(), "pytest is not installed")
+    def test_replay_runs_the_fixes_tests_on_the_start_the_fix_and_earlier_attempts_offline(self):
+        wrong = self.attempt("    return None if not values else sum(values) / len(values)\n")
+        right = self.attempt("    return sum(values) / len(values) if values else 0.0\n")
+        self.profile()
+        self.run_screen("inventory")
+        args = Namespace(key="calc", id="pr-12", attempt=[wrong, right], engine=None)
+        self.assertEqual(self.screen.replay(args, self.project.relai), 0)
+        candidate = self.record()["candidates"][0]
+        replays = candidate["replays"]
+        self.assertEqual([replays[label]["exit"] == 0 for label in ("start", "fix", f"attempt-{wrong[:12]}",
+                                                                    f"attempt-{right[:12]}")],
+                         [False, True, False, True])
+        self.assertEqual(candidate["state"], "replayed")
+        self.assertEqual((candidate["replayed"]["start_fails"], candidate["replayed"]["fix_passes"]), (True, True))
+        self.assertIn("tests/test_mean.py", candidate["replayed"]["command"])
+        log = self.project.relai / replays["start"]["log"]
+        self.assertIn("ZeroDivisionError", log.read_text())
+        self.assertEqual(self.engine.networks, [True, False, False, False, False])
+        self.assertEqual(len(self.engine.removed_images), 1)
+        self.assertEqual(sh(self.src["repo"], "git", "worktree", "list").count("\n"), 0)
+
+    @unittest.skipUnless(have_pytest(), "pytest is not installed")
+    def test_replay_reports_tests_that_pass_at_the_start(self):
+        self.profile()
+        self.run_screen("add", "--start", self.src["fix"], "--fix", self.src["fix"], "--id", "no-change")
+        record_path = self.project.relai / "records" / "eval" / "screening" / "calc.json"
+        data = json.loads(record_path.read_text())
+        data["candidates"][0]["tests"] = ["tests/test_mean.py"]
+        record_path.write_text(json.dumps(data))
+        args = Namespace(key="calc", id="no-change", attempt=None, engine=None)
+        self.assertEqual(self.screen.replay(args, self.project.relai), 1)
+        self.assertFalse(self.record()["candidates"][0]["replayed"]["start_fails"])
+
+    def test_replay_needs_a_profile_with_a_replay_command(self):
+        self.run_screen("inventory")
+        ran = self.run_screen("replay", "pr-12")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("replay needs relai/repos/<key>/profile.toml", ran.stderr)
+
+    def test_keep_is_refused_while_a_case_is_determined_by_nothing_at_the_start(self):
+        self.run_screen("inventory")
+        case = ("case", "pr-12", "--behavior", "mean([]) returns 0.0", "--evidence", "review comment 3")
+        self.assertEqual(self.run_screen(*case, "--determined-by", "review").returncode, 0)
+        refused = self.run_screen("verdict", "pr-12", "keep", "--reason", "clear request")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("case(s) 1 grade behavior that nothing at the start commit determines", refused.stderr)
+        self.assertEqual(self.record()["candidates"][0]["state"], "inventoried")
+        self.run_screen(*case, "--determined-by", "review", "--resolution", "stated-in-request", "--number", "1")
+        kept = self.run_screen("verdict", "pr-12", "keep", "--reason", "clear request", "--by", "reviewer")
+        self.assertEqual(kept.returncode, 0, kept.stderr)
+        candidate = self.record()["candidates"][0]
+        self.assertEqual((candidate["state"], candidate["verdict"]["by"], len(candidate["cases"])),
+                         ("kept", "reviewer", 1))
+        dropped = self.run_screen("verdict", "pr-12", "drop", "--reason", "the earlier attempt passes")
+        self.assertEqual(dropped.returncode, 0)
+        self.assertIn("1 dropped", self.run_screen("status").stdout)
+        self.assertIn("the earlier attempt passes", self.run_screen("status").stdout)
+
+    def test_a_malformed_profile_is_refused(self):
+        self.project.write("relai/repos/calc/profile.toml", 'install = ""\n[commands]\ntest = "pytest"\n')
+        ran = self.project.run("repo_profile.py", "calc", "--plan")
+        self.assertEqual(ran.returncode, 1)
+        for message in ("exactly one of image", "install must be a non-empty string", "[commands].test must be"):
+            self.assertIn(message, ran.stderr)
+        missing = self.project.run("repo_profile.py", "other", "--plan")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("profile.toml does not exist", missing.stderr)
+
+    def test_the_profile_check_fails_on_a_hang_and_reports_unstable_commands_and_left_files(self):
+        self.profile('[commands]\n'
+                     'lint = { command = "mkdir -p .lint_cache && echo \'*\' > .lint_cache/.gitignore" }\n'
+                     'flaky = { command = "test -e ran.once || { touch ran.once; exit 1; }" }\n'
+                     'hangs = { command = "sleep 5", timeout_sec = 1 }\n')
+        profile, problems = self.repo_profile.load_profile(self.project.relai, "calc")
+        self.assertEqual(problems, [])
+        tree = self.tmp / "tree"
+        self.repo_profile.checkout(self.repo_profile.source_repo(self.project.relai, "calc"), self.src["fix"], tree)
+        outcome = self.repo_profile.check(self.engine, self.project.relai, "calc", profile, tree, repeat=2)
+        self.assertEqual(outcome["failed"], ["hangs did not finish within 1 s offline"])
+        self.assertEqual([run["exit"] for run in outcome["commands"]["flaky"]["runs"]], [1, 0])
+        self.assertEqual(outcome["left_by_install"], ["?? installed.marker"])
+        self.assertIn("!! .lint_cache/", outcome["left_by_commands"])
+        self.assertEqual(self.engine.networks, [True, False])
+
+    def test_check_task_notes_what_an_instruction_gives_away_and_a_changed_profile(self):
+        task = fill_task(self.project, self.src, make_bundle(self.src, self.tmp / "repo.bundle"))
+        quiet = self.project.run("check_task.py", str(task), "--no-harbor").stdout
+        self.assertNotIn("instruction.md", quiet)
+        self.assertNotIn("changed since this task was built", quiet)
+        (task / "instruction.md").write_text("mean() crashes on an empty list.\n\n## Suggested fix\n\n"
+                                             "Guard the division in calc.py.\n\nIs this a bug?\n")
+        self.profile()
+        toml = task / "task.toml"
+        toml.write_text(toml.read_text().replace('primary = "fixes-the-bug"',
+                                                 'primary = "fixes-the-bug"\nprofile = "000000000000"'))
+        noted = self.project.run("check_task.py", str(task), "--no-harbor").stdout
+        for message in ("instruction.md names calc.py", "reads as a diagnosis or a fix", "ends with a question",
+                        "relai/repos/calc/ changed since this task was built from it"):
+            self.assertIn(message, noted)
+
+
+if __name__ == "__main__":
+    unittest.main()

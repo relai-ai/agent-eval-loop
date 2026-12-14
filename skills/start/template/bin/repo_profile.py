@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Check a repository profile: install the repository in a container, then run its commands offline.
+
+Usage:
+  python3 relai/bin/repo_profile.py <repo key> [--commit REV] [--repeat N] [--plan] [--engine docker|podman]
+
+A profile is relai/repos/<key>/profile.toml (docs/files.md, *A repository profile*): what every coding task
+built from the repository <key> of [coding_evals].repos shares. This check takes the repository at --commit
+(default: the tip of its default branch), and:
+
+  1. starts a container from the profile's image (or builds its dockerfile), copies the checkout to the
+     workspace and runs `install` as the profile's user, with the network on;
+  2. saves that container as an image and starts a fresh one from it with no network;
+  3. runs each of [commands] there, --repeat times each, as the profile's user with [env] set;
+  4. lists what install and the commands left in the workspace (`git status --porcelain --ignored`).
+
+It fails (exit 1) when the profile is malformed, install fails, or a command does not finish within its
+timeout or cannot run (exit 126 or 127): an agent offline in a task would meet the same. A command that
+exits with another code, or with different codes across repeats, is reported as a notice, since tests that
+fail or flake at this commit belong in known_failures. Left files are a notice too: a task lists them in
+ignore_changes, or the profile stops creating them.
+
+--plan prints the steps and runs nothing. Otherwise it writes relai/work/profiles/<key>.json with the
+profile's digest, the commit and every result. The source repository is never changed: the check works from
+a bare copy under relai/work/screening/<key>/repo.git, which screen.py shares. It needs git and a docker- or
+podman-compatible container engine, removes its containers and images, and calls no model. Install and the
+commands are the repository's own code: they run only inside the container.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import REPO_KEY_RE, evals_config, load_profile, profile_digest, profile_dir, relai_root, repo_root
+from controls import Engine, find_engine
+
+INSTALL_TIMEOUT = 3600
+
+
+def git(*args: str, cwd: Path | None = None) -> str:
+    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args[:3])} failed: {proc.stderr.strip()[-400:]}")
+    return proc.stdout
+
+
+def repo_location(relai_dir: Path, key: str) -> str:
+    """The URL or absolute path [coding_evals].repos gives for a key; a relative path is relative to the project."""
+    repos = (evals_config(relai_dir).get("coding_evals") or {}).get("repos") or {}
+    value = repos.get(key)
+    if not isinstance(value, str) or not value:
+        raise SystemExit(f"error: relai.toml [coding_evals].repos has no entry for {key!r}")
+    if "://" in value or value.startswith("git@"):
+        return value
+    return str((repo_root(relai_dir) / value).resolve())
+
+
+def source_repo(relai_dir: Path, key: str, fetch: bool = True) -> Path:
+    """A bare copy of the repository under work/screening/<key>/repo.git, fetched from its recorded location."""
+    git_dir = relai_dir / "work" / "screening" / key / "repo.git"
+    location = repo_location(relai_dir, key)
+    if not git_dir.is_dir():
+        git_dir.parent.mkdir(parents=True, exist_ok=True)
+        git("clone", "--quiet", "--bare", location, str(git_dir))
+    elif fetch:
+        git("fetch", "--quiet", "--prune", location, "+refs/heads/*:refs/heads/*", cwd=git_dir)
+    return git_dir
+
+
+def default_tip(git_dir: Path) -> str:
+    return git("rev-parse", "HEAD", cwd=git_dir).strip()
+
+
+def checkout(git_dir: Path, commit: str, dest: Path) -> None:
+    git("clone", "--quiet", "--no-checkout", str(git_dir), str(dest))
+    git("checkout", "--quiet", "--detach", commit, cwd=dest)
+
+
+def base_image(engine: Engine, relai_dir: Path, key: str, profile: dict) -> tuple[str, bool]:
+    """The image a prepared container starts from, and whether this call built it."""
+    if profile["image"]:
+        return profile["image"], False
+    folder = profile_dir(relai_dir, key)
+    tag = f"relai-profile-{key.lower()}:{profile_digest(relai_dir, key)}"
+    code, out = engine.call("build", "-t", tag, "-f", str(folder / profile["dockerfile"]), str(folder))
+    if code != 0:
+        raise RuntimeError(f"building {profile['dockerfile']} failed: {out.strip()[-800:]}")
+    return tag, True
+
+
+def prepare(engine: Engine, relai_dir: Path, key: str, profile: dict, tree: Path) -> tuple[str, dict]:
+    """An image holding the checkout at the workspace with `install` done, and what install reported."""
+    base, built = base_image(engine, relai_dir, key, profile)
+    workspace, user = profile["workspace"], profile["user"]
+    name = engine.start(base, network=True, env=profile["env"])
+    began = time.monotonic()
+    try:
+        engine.run(name, f"mkdir -p {shlex.quote(workspace)}")
+        engine.copy(name, tree, workspace)
+        engine.run(name, f"chown -R {shlex.quote(user)} {shlex.quote(workspace)}")
+        result = {"exit": 0, "seconds": 0.0, "output_tail": ""}
+        if profile["install"]:
+            code, output = engine.run(name, profile["install"], user=user, workdir=workspace, timeout=INSTALL_TIMEOUT)
+            result = {"exit": code, "seconds": round(time.monotonic() - began, 1), "output_tail": output.strip()[-800:]}
+            if code != 0:
+                raise RuntimeError(f"install failed (exit {code}): {output.strip()[-600:]}")
+        tag = f"relai-prepared-{key.lower()}:{uuid.uuid4().hex[:12]}"
+        engine.commit(name, tag)
+        return tag, result
+    finally:
+        engine.remove(name)
+        if built:
+            engine.remove_image(base)
+
+
+def left_files(engine: Engine, name: str, profile: dict) -> list[str]:
+    _, output = engine.run(name, "git status --porcelain --ignored", user=profile["user"], workdir=profile["workspace"])
+    return [line for line in output.splitlines() if line[:2] in ("??", "!!")]
+
+
+def run_command(engine: Engine, name: str, profile: dict, command: dict) -> dict:
+    began = time.monotonic()
+    code, output = engine.run(name, command["command"], user=profile["user"], workdir=profile["workspace"],
+                              timeout=command["timeout_sec"])
+    return {"exit": code, "seconds": round(time.monotonic() - began, 1), "output_tail": output.strip()[-600:]}
+
+
+def check(engine: Engine, relai_dir: Path, key: str, profile: dict, tree: Path, repeat: int) -> dict:
+    image, install = prepare(engine, relai_dir, key, profile, tree)
+    results, failed = {}, []
+    try:
+        name = engine.start(image, env=profile["env"])
+        try:
+            after_install = left_files(engine, name, profile)
+            for command_id, command in profile["commands"].items():
+                runs = [run_command(engine, name, profile, command) for _ in range(repeat)]
+                codes = [run["exit"] for run in runs]
+                results[command_id] = {"command": command["command"], "runs": runs}
+                if None in codes:
+                    failed.append(f"{command_id} did not finish within {command['timeout_sec']:g} s offline")
+                elif any(code in (126, 127) for code in codes):
+                    failed.append(f"{command_id} could not run (exit {codes[0]})")
+            after_commands = left_files(engine, name, profile)
+        finally:
+            engine.remove(name)
+    finally:
+        engine.remove_image(image)
+    return {"install": install, "commands": results, "failed": failed, "left_by_install": after_install,
+            "left_by_commands": [line for line in after_commands if line not in after_install]}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("key", help="a key of [coding_evals].repos with relai/repos/<key>/profile.toml")
+    parser.add_argument("--commit", help="the commit to check at (default: the tip of the default branch)")
+    parser.add_argument("--repeat", type=int, default=1, help="run each command this many times (default 1)")
+    parser.add_argument("--plan", action="store_true", help="print the steps; run nothing")
+    parser.add_argument("--engine", help="the container CLI (default: docker, else podman)")
+    parser.add_argument("--relai-dir")
+    args = parser.parse_args()
+    relai_dir = relai_root(args.relai_dir)
+    if not REPO_KEY_RE.match(args.key):
+        parser.error(f"{args.key!r} is not a repository key")
+    profile, problems = load_profile(relai_dir, args.key)
+    if not profile and not problems:
+        problems = [f"{profile_dir(relai_dir, args.key) / 'profile.toml'} does not exist"]
+    if problems:
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        return 1
+    if args.plan:
+        print(f"image: {profile['image'] or 'built from ' + profile['dockerfile']}; workspace {profile['workspace']}; "
+              f"user {profile['user']}")
+        print(f"install (network on): {profile['install'] or 'none'}")
+        for command_id, command in profile["commands"].items():
+            print(f"{command_id} (offline, timeout {command['timeout_sec']:g} s, x{args.repeat}): {command['command']}")
+        return 0
+    if not shutil.which("git"):
+        raise SystemExit("error: git is not on PATH")
+    try:
+        git_dir = source_repo(relai_dir, args.key)
+        commit = git("rev-parse", "--verify", f"{args.commit or default_tip(git_dir)}^{{commit}}", cwd=git_dir).strip()
+    except RuntimeError as exc:
+        raise SystemExit(f"error: {exc}")
+    engine = find_engine(args.engine)
+    scratch = Path(tempfile.mkdtemp(prefix="relai-profile-"))
+    try:
+        checkout(git_dir, commit, scratch / "tree")
+        outcome = check(engine, relai_dir, args.key, profile, scratch / "tree", max(1, args.repeat))
+    except RuntimeError as exc:
+        print(f"FAIL {args.key}: {exc}")
+        return 1
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    for command_id, result in outcome["commands"].items():
+        codes = [run["exit"] for run in result["runs"]]
+        shown = ", ".join("timeout" if code is None else str(code) for code in codes)
+        seconds = max(run["seconds"] for run in result["runs"])
+        print(f"{command_id}: exit {shown} ({seconds} s)")
+        if len(set(codes)) > 1:
+            print(f"  notice: {command_id} gave different exit codes across repeats; find the unstable tests and "
+                  "list them in known_failures")
+        elif codes[0] not in (0, None, 126, 127):
+            print(f"  notice: {command_id} exits {codes[0]} at this commit; list tests that fail here in "
+                  "known_failures, or fix the setup")
+    for label, lines in (("install", outcome["left_by_install"]), ("the commands", outcome["left_by_commands"])):
+        if lines:
+            print(f"  notice: {label} left {len(lines)} untracked or ignored path(s) in the workspace: "
+                  + ", ".join(line[3:] for line in lines[:8]) + (" ..." if len(lines) > 8 else ""))
+    for failure in outcome["failed"]:
+        print(f"FAIL {failure}")
+    record = {"repo": args.key, "profile": profile_digest(relai_dir, args.key), "commit": commit,
+              "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "engine": engine.cli,
+              "repeat": max(1, args.repeat), "ok": not outcome["failed"], **outcome}
+    out = relai_dir / "work" / "profiles" / f"{args.key}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    print(f"{'PASS' if record['ok'] else 'FAIL'}: profile {args.key} at {commit[:12]}; wrote {out}")
+    return 0 if record["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

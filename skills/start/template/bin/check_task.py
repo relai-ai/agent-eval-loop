@@ -69,7 +69,8 @@ from _common import (
     ENV_EXAMPLE_NAMES, HARBOR_PYTHON, JUNK_DIRS, Report, declared_evaluators, dir_digest,
     evals_config, relai_root, expand_globs, file_sha256, frozen_state, load_toml, normalized, repo_root,
     scan_secrets, secret_values, test_key, walk_files, runner_settings, pass_mark, harbor_version,
-    evaluator_criteria, judge_input_error, load_controls, on_level, score_levels, scoring_marks,
+    evaluator_criteria, glob_regex, judge_input_error, load_controls, on_level, profile_digest, score_levels,
+    scoring_marks,
 )
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
@@ -318,21 +319,6 @@ def bundle_contents(bundle: Path, commits: list[str]) -> tuple[list[str], list[s
 
 def is_root(user) -> bool:
     return str(user).split(":")[0] in ("root", "0")
-
-
-def glob_regex(pattern: str) -> re.Pattern:
-    """The verifier's path globs (coding_checks.glob_regex): ** any directories, * and ? within one segment."""
-    out, i = "", 0
-    while i < len(pattern):
-        if pattern.startswith("**/", i):
-            out, i = out + "(?:.*/)?", i + 3
-        elif pattern.startswith("**", i):
-            out, i = out + ".*", i + 2
-        elif pattern[i] in "*?":
-            out, i = out + ("[^/]*" if pattern[i] == "*" else "[^/]"), i + 1
-        else:
-            out, i = out + re.escape(pattern[i]), i + 1
-    return re.compile("^" + out + "$")
 
 
 def reaches_into(ignored: str, tracked: str) -> bool:
@@ -633,6 +619,11 @@ def check_coding(task: Path, config: dict, relai_dir: Path, report: Report) -> N
             report.error(f"{path.relative_to(task)} is a copy of {match}, which the agent must not see")
     if fix and (task / "instruction.md").is_file() and fix[:7] in (task / "instruction.md").read_text(errors="ignore"):
         report.error("instruction.md mentions the fix commit")
+    check_instruction(task, report)
+    recorded, current = coding.get("profile"), profile_digest(relai_dir, str(coding.get("repo")))
+    if isinstance(recorded, str) and current and recorded != current:
+        report.note(f"relai/repos/{coding.get('repo')}/ changed since this task was built from it (profile "
+                    f"{recorded}, now {current}): check whether the change applies to this task")
     for bundle in sorted(env_dir.glob("*.bundle")) if env_dir.is_dir() else []:
         if not shutil.which("git"):
             report.note(f"git is not on PATH, so {bundle.name} was not checked for the fix commit")
@@ -657,6 +648,44 @@ def check_coding(task: Path, config: dict, relai_dir: Path, report: Report) -> N
         if isinstance(start, str) and not any(h.startswith(start) for h in heads):
             report.error(f"{bundle.name}'s head is {', '.join(h[:10] for h in heads) or 'missing'}, not the start "
                          f"commit {start[:10]}")
+
+
+FIX_SECTION_RE = re.compile(r"(?im)^[\s#*>_-]*(suggested|proposed|possible|potential)\s+(fix|solution|patch)\b"
+                            r"|^[\s#*>_-]*root\s+cause\b")
+
+
+def fix_paths(task: Path) -> list[str]:
+    """The repository paths the reference fix and the hidden tests change."""
+    paths = []
+    for patch in sorted((task / "solution").glob("*.patch")) + sorted((task / "solution").glob("*.diff")):
+        for line in patch.read_text(errors="ignore").splitlines():
+            if line.startswith("+++ ") and not line.startswith("+++ /dev/null"):
+                path = line[4:].split("\t")[0].strip()
+                paths.append(path[2:] if path.startswith("b/") else path)
+    params = task / "tests" / "params.json"
+    try:
+        hidden = json.loads(params.read_text()).get("hidden_tests", {}).get("files", {}) if params.is_file() else {}
+    except (ValueError, AttributeError):
+        hidden = {}
+    return list(dict.fromkeys(paths + [p for p in (hidden.values() if isinstance(hidden, dict) else []) if isinstance(p, str)]))
+
+
+def check_instruction(task: Path, report: Report) -> None:
+    """Notices on what an instruction may give away or fail to ask; the reviewer decides (review-coding-task.md)."""
+    path = task / "instruction.md"
+    text = path.read_text(errors="ignore") if path.is_file() else ""
+    if not text.strip():
+        return
+    named = [p for p in fix_paths(task) if p in text or (len(Path(p).name) > 6 and Path(p).name in text)]
+    if named:
+        report.note(f"instruction.md names {', '.join(named[:5])}, which the fix or the hidden tests change: keep a "
+                    "file name only when the developer's request gave it")
+    if match := FIX_SECTION_RE.search(text):
+        report.note(f"instruction.md has a section that reads as a diagnosis or a fix ({match.group(0).strip()!r}): "
+                    "the request holds no diagnosis or approach the developer did not give")
+    if text.rstrip().endswith("?"):
+        report.note("instruction.md ends with a question, which an agent may answer instead of changing code "
+                    "(coding-evals sources.md, *A pull request*)")
 
 
 def check_harbor_layout(task: Path, config: dict, report: Report) -> None:

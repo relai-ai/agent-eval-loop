@@ -50,6 +50,17 @@ work and areas. Read each diff before proposing it: its tests must check behavio
 about, and a request must be writable as a symptom ("exporting an empty report crashes"), never
 the change; a request taken from a linked issue is verbatim, one you write is `symptom`.
 
+## Screen many candidates
+
+For more than a few candidates from one repository, `screen.py` (`relai/README.md`, Checkers)
+keeps one record of every candidate and why it was kept or dropped, so a later round does not
+screen the same changes again. `inventory` lists changes that touch tests and other files
+together from git history alone; reviews, linked issues and closed earlier attempts come from
+the host, when there is one. `replay` runs the checks of *Check the first attempt* in offline
+containers, from the repository's profile (`relai/docs/files.md`, *A repository profile*). Write
+and check the profile before the first replay: it is also where the tasks' shared setup is
+validated once.
+
 ## Read the fix's tests before proposing a task
 
 Before the task list goes to the user, read each candidate's added or changed tests against its
@@ -60,12 +71,22 @@ contradict the request. Show each finding with the task, and whether
 rewriting the tests through a public interface ([task-format](task-format.md), step 6) settles
 it or the task should be replaced, so the user approves the list knowing.
 
+A hidden test may grade behavior the request does not state when the documentation, existing
+tests or code at the start commit determine it, even when finding it means reading internals.
+It may not grade, unstated, behavior that nothing at the start determines: a design choice first
+made in review, or a case that contradicts a visible test. For such a case, state the behavior
+in the request, drop the case, or drop the candidate. For each behavior that separates the fix
+from the start or from an earlier attempt, record where it is determined, with the quoted line
+or path (`screen.py case`, or the task record). An independent reviewer checks these records
+before building ([review](review-coding-task.md), *Before building*) for candidates with an
+earlier attempt or a request you wrote or changed; the user can decline that review.
+
 ## Check the first attempt while picking tasks
 
 When review corrected a pull request or a developer corrected a session, the work before the
 correction (the pull request's first commit, the session's first finished change) shows what the
 task should catch. Apply its source changes at the start commit, add the fix's tests, and run
-them: they should fail on the corrected behavior. It is one patch and one test run, so do it
+them: they should fail on the corrected behavior (`screen.py replay --attempt` does this). It is one patch and one test run, so do it
 before the task list goes to the user and again after any test change you propose. A first
 attempt that passes means the task does not measure the correction: say so with the task, and
 let the user keep it as an ordinary task, change the request or drop it, rather than reshaping

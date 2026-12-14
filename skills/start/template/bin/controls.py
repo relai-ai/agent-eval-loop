@@ -82,11 +82,13 @@ class Engine:
         if code != 0:
             raise RuntimeError(f"building environment/ failed: {out.strip()[-800:]}")
 
-    def start(self, image: str, cpus: float | None, memory_mb: int | None) -> str:
+    def start(self, image: str, cpus: float | None = None, memory_mb: int | None = None, network: bool = False,
+              env: dict | None = None) -> str:
         name = f"relai-controls-{uuid.uuid4().hex[:12]}"
         limits = ([f"--cpus={cpus}"] if cpus else []) + ([f"--memory={memory_mb}m"] if memory_mb else [])
-        code, out = self.call("run", "-d", "--name", name, "--network", "none", *limits, "--entrypoint", "sleep",
-                              image, "infinity")
+        variables = [f"--env={key}={value}" for key, value in (env or {}).items()]
+        code, out = self.call("run", "-d", "--name", name, *([] if network else ["--network", "none"]), *limits,
+                              *variables, "--entrypoint", "sleep", image, "infinity")
         if code != 0:
             raise RuntimeError(f"starting a container failed: {out.strip()[-500:]}")
         return name
@@ -103,6 +105,14 @@ class Engine:
 
     def remove(self, name: str) -> None:
         self.call("rm", "-f", name)
+
+    def commit(self, name: str, tag: str) -> None:
+        code, out = self.call("commit", name, tag)
+        if code != 0:
+            raise RuntimeError(f"saving the prepared container failed: {out.strip()[-300:]}")
+
+    def remove_image(self, tag: str) -> None:
+        self.call("rmi", "-f", tag)
 
 
 def find_engine(requested: str | None) -> Engine:

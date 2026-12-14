@@ -435,6 +435,88 @@ def controls_record(relai_dir: Path, key: str) -> Path:
     return relai_dir / "work" / "controls" / f"{key}.json"
 
 
+def glob_regex(pattern: str) -> re.Pattern:
+    """The verifier's path globs (coding_checks.glob_regex): ** any directories, * and ? within one segment."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] in "*?":
+            out, i = out + ("[^/]*" if pattern[i] == "*" else "[^/]"), i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile("^" + out + "$")
+
+
+REPO_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+DEFAULT_TEST_GLOBS = (
+    "**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/testdata/**",
+    "**/test_*", "**/*_test.*", "**/*.test.*", "**/*.spec.*", "**/*Test.*", "**/*Tests.*",
+)
+PROFILE_COMMAND_TIMEOUT = 900
+
+
+def profile_dir(relai_dir: Path, key: str) -> Path:
+    return relai_dir / "repos" / key
+
+
+def profile_digest(relai_dir: Path, key: str) -> str | None:
+    """The first 12 hex digits of the digest of repos/<key>/, which a task records as the profile it was built from."""
+    folder = profile_dir(relai_dir, key)
+    return dir_digest(folder)[:12] if (folder / "profile.toml").is_file() else None
+
+
+def load_profile(relai_dir: Path, key: str) -> tuple[dict, list[str]]:
+    """A repository profile (docs/files.md, *A repository profile*) with defaults filled, and what makes it unusable.
+    A missing profile is ({}, [])."""
+    path = profile_dir(relai_dir, key) / "profile.toml"
+    if not path.is_file():
+        return {}, []
+    try:
+        raw = load_toml(path)
+    except (OSError, ValueError) as exc:
+        return {}, [f"{path.name} is not TOML: {exc}"]
+    problems = []
+    image, dockerfile = raw.get("image"), raw.get("dockerfile")
+    if bool(image) == bool(dockerfile) or not isinstance(image or dockerfile, str):
+        problems.append("give exactly one of image (a pinned base image) or dockerfile (a file beside profile.toml)")
+    elif dockerfile and (".." in Path(dockerfile).parts or not (path.parent / dockerfile).is_file()):
+        problems.append(f"dockerfile {dockerfile!r} is not a file beside profile.toml")
+    for name in ("workspace", "user", "install", "replay"):
+        if name in raw and not (isinstance(raw[name], str) and raw[name].strip()):
+            problems.append(f"{name} must be a non-empty string")
+    globs = raw.get("test_globs", list(DEFAULT_TEST_GLOBS))
+    if not (isinstance(globs, list) and globs and all(isinstance(g, str) and g for g in globs)):
+        problems.append("test_globs must be a list of path globs")
+        globs = list(DEFAULT_TEST_GLOBS)
+    env = raw.get("env", {})
+    if not (isinstance(env, dict) and all(isinstance(v, str) for v in env.values())):
+        problems.append("[env] must map variable names to strings")
+        env = {}
+    commands = {}
+    for name, value in (raw.get("commands") or {}).items() if isinstance(raw.get("commands", {}), dict) else []:
+        if isinstance(value, dict) and isinstance(value.get("command"), str) and value["command"].strip():
+            commands[name] = {"command": value["command"], "timeout_sec": value.get("timeout_sec", PROFILE_COMMAND_TIMEOUT)}
+        else:
+            problems.append(f'[commands].{name} must be {{ command = "...", timeout_sec = n }}')
+    if not isinstance(raw.get("commands", {}), dict):
+        problems.append("[commands] must be a table")
+    known = raw.get("known_failures", [])
+    if not (isinstance(known, list) and all(isinstance(item, str) for item in known)):
+        problems.append("known_failures must be a list of strings")
+    profile = {"image": image, "dockerfile": dockerfile, "workspace": raw.get("workspace", "/app"),
+               "user": raw.get("user", "root"), "install": raw.get("install"), "replay": raw.get("replay"),
+               "replay_timeout_sec": raw.get("replay_timeout_sec", PROFILE_COMMAND_TIMEOUT), "test_globs": globs,
+               "env": env, "commands": commands, "known_failures": known if isinstance(known, list) else []}
+    return profile, problems
+
+
+def is_test_path(path: str, globs) -> bool:
+    return any(glob_regex(glob).match(path) for glob in globs)
+
+
 def declared_evaluators(task_toml: dict) -> list[dict]:
     return list(task_toml.get("metadata", {}).get("relai", {}).get("evaluators", []) or [])
 

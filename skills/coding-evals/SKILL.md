@@ -202,6 +202,8 @@ and validity risks, including what the fix's tests pin ([sources](references/sou
 the fix's tests*). Show a compact task table (source, request, what failing looks like) and the
 estimated disk use, with real failures and corrections first. State that building and health checks call no model, and
 estimate trial cost or plan usage and time, with tasks × versions × attempts, as information.
+Have the [pre-build review](references/review-coding-task.md#before-building) check the candidates
+that [sources](references/sources.md) names, and show its verdicts with the table.
 Unless already authorized, obtain task selection approval before building; paid runs follow the
 run plan (*Ask the user*).
 
@@ -210,7 +212,9 @@ hidden test's assertion, protected/restored/scope globs and judge rubrics to tha
 using links where the artifacts already say it. When several tasks share a builder (one
 repository, one generator), build, validate and review one of them first and fix what its
 review finds in the builder before building the rest: most findings concern the shared setup,
-and each one found late lands on every task and repeats its validation. Start the fresh independent
+and each one found late lands on every task and repeats its validation; record the shared setup
+in the repository's profile (`relai/docs/files.md`, *A repository profile*) and check it with
+`repo_profile.py` before the first task. Start the fresh independent
 [review](references/review-coding-task.md) once a task passes `check_task.py`; it can run
 alongside the health and validity checks, marking the controls pending until their results
 exist, and the reviewer or a scoped follow-up review closes that check on the final task once
