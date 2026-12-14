@@ -6,7 +6,10 @@ Run: python3 -m unittest discover -s tests"""
 from __future__ import annotations
 
 import importlib.util
+import contextlib
+import io
 import json
+import unittest.mock
 import os
 import shutil
 import subprocess
@@ -207,6 +210,56 @@ class ControlsTest(unittest.TestCase):
         self.assertIn("coder: git apply --whitespace=nowarn /tmp/relai-controls/regression.patch", engine.scripts)
         engine = FakeEngine([(0, ""), (0, ""), (1, "error: patch failed")])
         self.assertIn("patch failed (exit 1)", module.run_control(engine, "img", self.task, settings, control)["detail"])
+
+
+    def test_an_unchanged_passing_control_is_reused_and_a_changed_one_runs_again(self):
+        self.standard()
+        module = load_controls()
+        ran = []
+
+        class FakeEngine(module.Engine):
+            def __init__(self):
+                super().__init__("fake")
+
+            def build(self, context, tag):
+                pass
+
+            def call(self, *args, timeout=None):
+                return 0, "8 17179869184"
+
+        def run_control(engine, image, task, settings, control):
+            ran.append(control["id"])
+            return {"id": control["id"], "ok": control["id"] != "regression", "detail": "x", "seconds": 0.1}
+        module.find_engine = lambda requested: FakeEngine()
+        module.run_control = run_control
+        argv = ["controls.py", str(self.task), "--relai-dir", str(self.project.relai)]
+
+        def run(*extra):
+            ran.clear()
+            with unittest.mock.patch.object(sys, "argv", argv + list(extra)), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                code = module.main()
+            return code, sorted(set(ran)), out.getvalue()
+        code, first, _ = run()
+        everything = sorted(c["id"] for c in module.plan(self.task)[1])
+        self.assertEqual((code, first), (1, everything))
+        self.assertEqual(ran.count("regression"), 2)
+        (self.task / "instruction.md").write_text("A different request.\n")
+        code, second, out = run()
+        self.assertEqual(second, ["regression"])
+        self.assertIn("reused from", out)
+        (self.task / "solution" / "solve.sh").write_text((self.task / "solution" / "solve.sh").read_text() + "\n")
+        _, third, _ = run()
+        solving = sorted(c["id"] for c in module.plan(self.task)[1] if c.get("solve"))
+        self.assertEqual(third, sorted(set(solving) | {"regression"}))
+        (self.task / "tests" / "params.json").write_text((self.task / "tests" / "params.json").read_text() + "\n")
+        _, fourth, _ = run()
+        self.assertEqual(fourth, [c for c in everything if c != "first-command"])
+        self.assertEqual(run("--fresh")[1], everything)
+        record = json.loads(module.controls_record(self.project.relai, module.test_key(self.task, self.project.relai))
+                            .read_text())
+        self.assertEqual(record["digest"], module.dir_digest(self.task))
+        self.assertTrue(all(r.get("key") for r in record["controls"]))
 
 
 class ControlsGateTest(unittest.TestCase):

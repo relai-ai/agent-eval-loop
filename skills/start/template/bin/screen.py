@@ -24,8 +24,9 @@ several commits has no single commit: record it with `add`, which also takes can
 
 replay needs the profile's `replay` command, in which {tests} is the test files the fix adds or changes that
 match the profile's replay_globs (default: its test_globs; narrow them when those also match fixtures). It
-installs the repository at the start commit in a container (network on), then in fresh containers with no
-network runs that command on three kinds of tree, each the start commit with the fix's test files:
+installs the repository at the start commit in a container (network on), or starts from an installed image
+repo_profile.py or an earlier replay kept (its docstring says when one is reused), then in fresh containers
+with no network runs that command on three kinds of tree, each the start commit with the fix's test files:
   start       no other change; the tests should fail.
   fix         with the fix's other changes; the tests should pass.
   attempt     with the other changes of an earlier attempt (--attempt REV: a pull request's first commit, a
@@ -63,7 +64,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import DEFAULT_TEST_GLOBS, REPO_KEY_RE, exit_on_sigterm, fail, is_test_path, load_json, load_profile, relai_root
 from controls import find_engine
-from repo_profile import branch_tip, checkout, git, prepare, source_repo
+from repo_profile import branch_tip, checkout, git, installed, source_repo
 
 DETERMINED_BY = ("request", "docs", "existing-test", "start-code", "review", "nothing")
 UNDETERMINED = ("review", "nothing")
@@ -285,8 +286,12 @@ def replay(args, relai_dir: Path) -> int:
     scratch = Path(tempfile.mkdtemp(prefix="relai-screen-"))
     results, image, limit = {}, None, profile["replay_timeout_sec"]
     try:
-        checkout(git_dir, candidate["start"], scratch / "install")
-        image, _ = prepare(engine, relai_dir, args.key, profile, scratch / "install")
+        image, image_commit, install = installed(engine, relai_dir, args.key, profile, git_dir, candidate["start"])
+        if install.get("reused_from"):
+            print(f"install: reused the image installed {install['reused_from']}", flush=True)
+        stale = [] if image_commit == candidate["start"] else [
+            path for path in git("diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", image_commit,
+                                 candidate["start"], cwd=git_dir).split("\0") if path]
         for label, rev in variants:
             tree = scratch / label
             problem = variant_tree(git_dir, candidate, rev, tree, profile["test_globs"])
@@ -299,9 +304,10 @@ def replay(args, relai_dir: Path) -> int:
                 try:
                     began = time.monotonic()
                     engine.copy(name, tree, workspace)
-                    gone = " ".join(shlex.quote(path) for path in removed_paths(tree))
-                    engine.run(name, f"cd {shlex.quote(workspace)} && rm -f -- {gone}; "
-                                     f"chown -R {shlex.quote(user)} {shlex.quote(workspace)}")
+                    gone = [shlex.quote(path) for path in stale + removed_paths(tree)]
+                    for first in range(0, len(gone), 500):
+                        engine.run(name, f"cd {shlex.quote(workspace)} && rm -f -- {' '.join(gone[first:first + 500])}")
+                    engine.run(name, f"chown -R {shlex.quote(user)} {shlex.quote(workspace)}")
                     ran = time.monotonic()
                     code, output = engine.run(name, command, user=user, workdir=workspace, timeout=limit)
                     spent = time.monotonic() - ran
@@ -321,8 +327,6 @@ def replay(args, relai_dir: Path) -> int:
     except RuntimeError as exc:
         fail(str(exc))
     finally:
-        if image:
-            engine.remove_image(image)
         shutil.rmtree(scratch, ignore_errors=True)
     start_fails = results["start"]["exit"] not in (0, None)
     fix_passes = results["fix"]["exit"] == 0

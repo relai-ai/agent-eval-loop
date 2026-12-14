@@ -61,6 +61,11 @@ containers, from the repository's profile (`relai/docs/files.md`, *A repository 
 and check the profile before the first replay: it is also where the tasks' shared setup is
 validated once.
 
+Use `replay` to rank several candidates before building any, or to run an earlier attempt. For a
+single candidate that is already chosen and has no earlier attempt, skip it: `scaffold.py` then
+`controls.py --only start,reference` proves the same thing on the task's own hidden tests, in the
+image the task will use.
+
 ## Read the fix's tests before proposing a task
 
 Before the task list goes to the user, read each candidate's added or changed tests against its
@@ -78,7 +83,9 @@ made in review, or a case that contradicts a visible test. Show such a case as a
 with the choice it leaves: drop the case, add the behavior to the request (in the marked
 maintainer line of *A pull request*, or by writing a `symptom` request), or replace the task.
 For each behavior that separates the fix from the start or from an earlier attempt, record where
-it is determined, with the quoted line or path (`screen.py case`, or the task record). An independent reviewer checks these records
+it is determined, with the quoted line or path (`screen.py case`, or the task record). Record each
+behavior once: `scaffold.py` writes the recorded cases into the task's README, and the reviewer
+reads them there. An independent reviewer checks these records
 before building ([review](review-coding-task.md), *Before building*) for candidates with an
 earlier attempt or a request you wrote or changed; the user can decline that review.
 

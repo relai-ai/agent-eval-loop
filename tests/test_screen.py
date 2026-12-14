@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 import unittest.mock
 from argparse import Namespace
@@ -66,6 +67,9 @@ class FakeEngine:
 
     def remove(self, name):
         pass
+
+    def has_image(self, tag):
+        return (self.store / tag.replace(":", "_")).is_dir() and tag not in self.removed_images
 
     def remove_image(self, tag):
         self.removed_images.append(tag)
@@ -171,7 +175,22 @@ class ScreeningTest(unittest.TestCase):
         log = self.project.relai / replays["start"]["log"]
         self.assertIn("ZeroDivisionError", log.read_text())
         self.assertEqual(self.engine.networks, [True, False, False, False, False])
-        self.assertEqual(len(self.engine.removed_images), 1)
+        self.assertEqual(self.engine.removed_images, [])
+        self.engine.networks.clear()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.screen.replay(Namespace(key="calc", id="pr-12", attempt=None, engine=None),
+                                                self.project.relai), 0)
+        self.assertIn("install: reused the image", out.getvalue())
+        self.assertEqual(self.engine.networks, [False, False])
+        self.project.write("relai/repos/calc/profile.toml",
+                           (self.project.relai / "repos" / "calc" / "profile.toml").read_text()
+                           .replace("touch installed.marker", "touch installed.marker other.marker"))
+        self.engine.networks.clear()
+        self.assertEqual(self.screen.replay(Namespace(key="calc", id="pr-12", attempt=None, engine=None),
+                                            self.project.relai), 0)
+        self.assertEqual(self.engine.networks, [True, False, False])
+        self.assertEqual(self.project.run("repo_profile.py", "calc", "--clean", "--engine", "true").returncode, 0)
         self.assertEqual(sh(self.src["repo"], "git", "worktree", "list").count("\n"), 0)
 
     @unittest.skipUnless(have_pytest(), "pytest is not installed")
@@ -296,6 +315,76 @@ class ScreeningTest(unittest.TestCase):
         started = next(line.split("--name ")[1].split()[0] for line in log if line.startswith("run "))
         self.assertIn(f"rm -f {started}", log)
 
+    def scaffold(self, *args: str) -> subprocess.CompletedProcess:
+        return self.project.run("scaffold.py", "calc", *args)
+
+    def test_scaffold_writes_a_task_from_the_candidate_and_the_profile(self):
+        self.profile('[env]\nMODE = "ci"\n\n[commands]\ntest = { command = "python -m pytest -q", timeout_sec = 60 }')
+        self.run_screen("inventory")
+        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
+        self.run_screen("case", "pr-12", "--behavior", "mean([]) is 0.0", "--determined-by", "docs",
+                        "--evidence", "README.md line 12")
+        made = self.scaffold("pr-12", "--verifier", str(verifier))
+        self.assertEqual(made.returncode, 0, made.stderr)
+        self.assertIn("left to write", made.stdout)
+        self.assertIn("| mean([]) is 0.0 | docs | README.md line 12 |  |",
+                      (self.project.relai / "tests" / "calc--pr-12" / "README.md").read_text())
+        task = self.project.relai / "tests" / "calc--pr-12"
+        docker = (task / "environment" / "Dockerfile").read_text()
+        self.assertIn(f'= {self.src["start"]}', docker)
+        self.assertIn(f"RUN ! git cat-file -e {self.src['fix']}", docker)
+        self.assertIn('ENV MODE="ci"', docker)
+        self.assertLess(docker.index("touch installed.marker"), docker.index("RUN ! git cat-file"))
+        heads = sh(self.tmp, "git", "bundle", "list-heads", str(task / "environment" / "repo.bundle"))
+        self.assertEqual(heads.split(), [self.src["start"], "refs/heads/main"])
+        fix_patch = (task / "solution" / "fix.patch").read_text()
+        self.assertIn("calc.py", fix_patch)
+        self.assertNotIn("tests/test_mean.py", fix_patch)
+        params = json.loads((task / "tests" / "params.json").read_text())
+        self.assertEqual(params["hidden_tests"]["files"], {"hidden/tests/test_mean.py": "tests/test_mean.py"})
+        self.assertEqual(params["start_commit"], self.src["start"])
+        self.assertTrue(params["protected_manifest"])
+        self.assertEqual(params["suite"]["command"], "python -m pytest -q")
+        self.assertEqual((task / "tests" / "hidden" / "tests" / "test_mean.py").read_text().strip(),
+                         sh(self.src["repo"], "git", "show", f"{self.src['fix']}:tests/test_mean.py").strip())
+        toml = tomllib.loads((task / "task.toml").read_text())
+        coding = toml["metadata"]["relai"]["coding"]
+        self.assertEqual((coding["start_commit"], coding["fix_commit"], coding["repo"]),
+                         (self.src["start"], self.src["fix"], "calc"))
+        self.assertEqual(toml["metadata"]["relai"]["id"], "calc--pr-12")
+        self.assertEqual(len(coding["profile"]), 12)
+        self.assertEqual(self.record()["candidates"][0]["task"], "calc--pr-12")
+        again = self.scaffold("pr-12", "--verifier", str(verifier))
+        self.assertEqual(again.returncode, 2)
+        self.assertIn("already exists", again.stderr)
+
+    def test_scaffold_like_copies_what_tasks_from_one_repository_share(self):
+        self.profile()
+        self.run_screen("inventory")
+        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
+        self.assertEqual(self.scaffold("pr-12", "--verifier", str(verifier), "--id", "first").returncode, 0)
+        first = self.project.relai / "tests" / "first"
+        params = json.loads((first / "tests" / "params.json").read_text())
+        params.update({"lint": {"command": "ruff check .", "timeout_sec": 60}, "restore": ["setup.cfg"]})
+        (first / "tests" / "params.json").write_text(json.dumps(params))
+        (first / "tests" / "verify.py").write_text("SHARED = True\n")
+        (first / "tests" / "judges").mkdir()
+        (first / "tests" / "judges" / "review.md").write_text("rubric\n")
+        (first / "controls" / "controls.json").write_text(json.dumps(
+            {"first_command": {"command": "make test", "timeout_sec": 30},
+             "controls": [{"id": "regression", "solve": True, "patch": "regression.patch", "expect": {"x": 0}}]}))
+        made = self.scaffold("pr-12", "--like", str(first), "--id", "second")
+        self.assertEqual(made.returncode, 0, made.stderr)
+        second = self.project.relai / "tests" / "second"
+        copied = json.loads((second / "tests" / "params.json").read_text())
+        self.assertEqual((copied["lint"]["command"], copied["restore"]), ("ruff check .", ["setup.cfg"]))
+        self.assertEqual((second / "tests" / "verify.py").read_text(), "SHARED = True\n")
+        self.assertEqual((second / "tests" / "judges" / "review.md").read_text(), "rubric\n")
+        self.assertEqual(json.loads((second / "controls" / "controls.json").read_text()),
+                         {"first_command": {"command": "make test", "timeout_sec": 30}, "controls": []})
+        self.assertEqual(tomllib.loads((second / "task.toml").read_text())["metadata"]["relai"]["id"], "second")
+        self.assertEqual(self.scaffold("pr-12", "--id", "third").returncode, 2)
+
     def test_replay_needs_a_profile_with_a_replay_command(self):
         self.run_screen("inventory")
         ran = self.run_screen("replay", "pr-12")
@@ -339,9 +428,9 @@ class ScreeningTest(unittest.TestCase):
                      'hangs = { command = "sleep 5", timeout_sec = 1 }\n')
         profile, problems = self.repo_profile.load_profile(self.project.relai, "calc")
         self.assertEqual(problems, [])
-        tree = self.tmp / "tree"
-        self.repo_profile.checkout(self.repo_profile.source_repo(self.project.relai, "calc"), self.src["fix"], tree)
-        outcome = self.repo_profile.check(self.engine, self.project.relai, "calc", profile, tree, repeat=2)
+        git_dir = self.repo_profile.source_repo(self.project.relai, "calc")
+        outcome = self.repo_profile.check(self.engine, self.project.relai, "calc", profile, git_dir, self.src["fix"],
+                                          repeat=2)
         self.assertEqual(outcome["failed"], ["hangs did not finish within 1 s offline"])
         self.assertEqual([run["exit"] for run in outcome["commands"]["flaky"]["runs"]], [1, 0])
         self.assertEqual(outcome["left_by_install"], ["?? installed.marker"])

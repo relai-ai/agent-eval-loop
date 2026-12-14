@@ -28,6 +28,11 @@ relai/tests/<id>/
 
 ## Steps
 
+For a candidate in the screening record whose repository has a profile, `scaffold.py` writes the
+files of steps 2, 3, 5, 6 and 8 and the fixed parts of `task.toml`, and prints what is left. With
+`--like`, it copies the shared commands, globs, `verify.py` and judges from a task you already
+validated from the same repository. Read and correct what it writes as the steps say.
+
 1. **Commits.** The start and fix commits ([sources](sources.md)) and the fix date; whether the
    source is public comes from scope.
 2. **Workspace history.** Bundle the start commit's history alone: fetch the start commit into an

@@ -4,6 +4,7 @@
 Usage:
   python3 relai/bin/repo_profile.py <repo key> [--commit REV | --branch NAME] [--repeat N] [--plan]
           [--engine docker|podman]
+  python3 relai/bin/repo_profile.py <repo key> --clean
 
 A profile is relai/repos/<key>/profile.toml (docs/files.md, *A repository profile*): what every coding task
 built from the repository <key> of [coding_evals].repos shares. This check takes the repository at --commit
@@ -11,7 +12,7 @@ built from the repository <key> of [coding_evals].repos shares. This check takes
 
   1. starts a container from the profile's image (or builds its dockerfile), copies the checkout to the
      workspace and runs `install` as the profile's user, with the network on;
-  2. saves that container as an image;
+  2. saves that container as an image, and keeps it for screen.py replay (see below);
   3. runs each of [commands], --repeat times each, as the profile's user with [env] set, every run in a
      fresh container from that image with no network;
   4. lists what install and the commands left or changed in the workspace (`git status --porcelain --ignored`).
@@ -25,15 +26,22 @@ ignore_changes, or the profile stops creating them.
 --plan prints the steps and runs nothing. Otherwise it writes relai/work/profiles/<key>.json with the
 profile's digest, the commit and every result. The source repository is never changed: the check works from
 a bare copy under relai/work/screening/<key>/repo.git, which screen.py shares. It needs git and a docker- or
-podman-compatible container engine, removes its containers and images (also on Ctrl-C or SIGTERM; after a
-kill -9 or a crash, remove `relai-controls-*` containers and `relai-prepared-*` images by hand), and calls no
-model. Install and the
+podman-compatible container engine, removes its containers (also on Ctrl-C or SIGTERM; after a kill -9 or
+a crash, remove `relai-controls-*` containers by hand), and calls no model.
+
+The installed image is kept so the same install is not repeated: screen.py replay starts from it when the
+profile's image, [env], install, workspace and user are unchanged and the commit is the same. When the
+profile lists install_files (the files install reads, such as a lockfile and its manifest), an image is
+reused for any commit where those files are identical, and replay removes the files the image's commit
+tracks that the replayed commit does not. This check always installs again. At most 3 images are kept per
+repository, listed in relai/work/screening/<key>/prepared.json; --clean removes them. Install and the
 commands are the repository's own code: they run only inside the container.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shlex
 import shutil
@@ -46,10 +54,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import REPO_KEY_RE, evals_config, exit_on_sigterm, fail, load_profile, profile_digest, profile_dir, relai_root, repo_root
+from _common import REPO_KEY_RE, evals_config, exit_on_sigterm, fail, load_json, load_profile, profile_digest, profile_dir, relai_root, repo_root
 from controls import Engine, find_engine
 
 INSTALL_TIMEOUT = 3600
+KEPT_IMAGES = 3
 
 
 def git(*args: str, cwd: Path | None = None) -> str:
@@ -118,6 +127,62 @@ def base_image(engine: Engine, relai_dir: Path, key: str, profile: dict) -> tupl
     return tag, True
 
 
+def prepared_path(relai_dir: Path, key: str) -> Path:
+    return relai_dir / "work" / "screening" / key / "prepared.json"
+
+
+def install_key(relai_dir: Path, key: str, profile: dict, git_dir: Path, commit: str) -> str:
+    """What an installed image depends on: the profile's image, env, install, workspace and user, and either
+    the commit or, with install_files, those files' contents at the commit."""
+    built_from = (profile_dir(relai_dir, key) / profile["dockerfile"]).read_text(encoding="utf-8") \
+        if profile.get("dockerfile") else profile["image"]
+    files = [subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{commit}:{path}"], cwd=git_dir,
+                            capture_output=True, text=True).stdout.strip() for path in profile["install_files"]]
+    reads = [built_from, profile["env"], profile["install"], profile["workspace"], profile["user"],
+             files if profile["install_files"] else commit]
+    return hashlib.sha256(json.dumps(reads, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def installed(engine: Engine, relai_dir: Path, key: str, profile: dict, git_dir: Path, commit: str,
+              fresh: bool = False) -> tuple[str, str, dict]:
+    """An installed image for this commit, the commit it was installed at, and what install reported. A kept
+    image is reused while what it depends on is unchanged; at most KEPT_IMAGES are kept per repository."""
+    path, wanted = prepared_path(relai_dir, key), install_key(relai_dir, key, profile, git_dir, commit)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    import fcntl
+    with open(path.parent / "prepared.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        kept = [entry for entry in (load_json(path) if path.is_file() else []) if engine.has_image(entry["image"])]
+        match = next((entry for entry in kept if entry["key"] == wanted), None)
+        if match and not fresh:
+            return match["image"], match["commit"], {"exit": 0, "seconds": 0.0, "output_tail": "",
+                                                     "reused_from": match["at"]}
+        scratch = Path(tempfile.mkdtemp(prefix="relai-install-"))
+        try:
+            checkout(git_dir, commit, scratch / "tree")
+            image, result = prepare(engine, relai_dir, key, profile, scratch / "tree")
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        if match:
+            engine.remove_image(match["image"])
+            kept.remove(match)
+        kept.append({"key": wanted, "image": image, "commit": commit,
+                     "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+        for entry in kept[:-KEPT_IMAGES]:
+            engine.remove_image(entry["image"])
+        path.write_text(json.dumps(kept[-KEPT_IMAGES:], indent=1) + "\n", encoding="utf-8")
+        return image, commit, result
+
+
+def clean(engine: Engine, relai_dir: Path, key: str) -> int:
+    path = prepared_path(relai_dir, key)
+    entries = load_json(path) if path.is_file() else []
+    for entry in entries:
+        engine.remove_image(entry["image"])
+    path.unlink(missing_ok=True)
+    return len(entries)
+
+
 def prepare(engine: Engine, relai_dir: Path, key: str, profile: dict, tree: Path) -> tuple[str, dict]:
     """An image holding the checkout at the workspace with `install` done, and what install reported."""
     base, built = base_image(engine, relai_dir, key, profile)
@@ -166,22 +231,19 @@ def offline_run(engine: Engine, image: str, profile: dict, command: dict | None)
         engine.remove(name)
 
 
-def check(engine: Engine, relai_dir: Path, key: str, profile: dict, tree: Path, repeat: int) -> dict:
-    image, install = prepare(engine, relai_dir, key, profile, tree)
+def check(engine: Engine, relai_dir: Path, key: str, profile: dict, git_dir: Path, commit: str, repeat: int) -> dict:
+    image, _, install = installed(engine, relai_dir, key, profile, git_dir, commit, fresh=True)
     results, failed, left = {}, [], []
-    try:
-        after_install = offline_run(engine, image, profile, None)["left"]
-        for command_id, command in profile["commands"].items():
-            runs = [offline_run(engine, image, profile, command) for _ in range(repeat)]
-            left += [line for run in runs for line in run.pop("left") if line not in after_install]
-            codes = [run["exit"] for run in runs]
-            results[command_id] = {"command": command["command"], "runs": runs}
-            if None in codes:
-                failed.append(f"{command_id} did not finish within {command['timeout_sec']:g} s offline")
-            elif any(code in (126, 127) for code in codes):
-                failed.append(f"{command_id} could not run (exit {codes[0]})")
-    finally:
-        engine.remove_image(image)
+    after_install = offline_run(engine, image, profile, None)["left"]
+    for command_id, command in profile["commands"].items():
+        runs = [offline_run(engine, image, profile, command) for _ in range(repeat)]
+        left += [line for run in runs for line in run.pop("left") if line not in after_install]
+        codes = [run["exit"] for run in runs]
+        results[command_id] = {"command": command["command"], "runs": runs}
+        if None in codes:
+            failed.append(f"{command_id} did not finish within {command['timeout_sec']:g} s offline")
+        elif any(code in (126, 127) for code in codes):
+            failed.append(f"{command_id} could not run (exit {codes[0]})")
     return {"install": install, "commands": results, "failed": failed, "left_by_install": after_install,
             "left_by_commands": sorted(set(left))}
 
@@ -193,6 +255,8 @@ def main() -> int:
     parser.add_argument("--branch", help="the branch whose tip to check (default: the one the repository's HEAD names)")
     parser.add_argument("--repeat", type=int, default=1, help="run each command this many times (default 1)")
     parser.add_argument("--plan", action="store_true", help="print the steps; run nothing")
+    parser.add_argument("--clean", action="store_true", help="remove the installed images kept for this "
+                                                             "repository; run nothing else")
     parser.add_argument("--engine", help="the container CLI (default: docker, else podman)")
     parser.add_argument("--relai-dir")
     args = parser.parse_args()
@@ -214,6 +278,9 @@ def main() -> int:
         for command_id, command in profile["commands"].items():
             print(f"{command_id} (offline, timeout {command['timeout_sec']:g} s, x{args.repeat}): {command['command']}")
         return 0
+    if args.clean:
+        print(f"removed {clean(find_engine(args.engine), relai_dir, args.key)} installed image(s)")
+        return 0
     if not shutil.which("git"):
         fail("git is not on PATH")
     try:
@@ -223,15 +290,11 @@ def main() -> int:
     except RuntimeError as exc:
         fail(str(exc))
     engine = find_engine(args.engine)
-    scratch = Path(tempfile.mkdtemp(prefix="relai-profile-"))
     try:
-        checkout(git_dir, commit, scratch / "tree")
-        outcome = check(engine, relai_dir, args.key, profile, scratch / "tree", max(1, args.repeat))
+        outcome = check(engine, relai_dir, args.key, profile, git_dir, commit, max(1, args.repeat))
     except RuntimeError as exc:
         print(f"FAIL {args.key}: {exc}")
         return 1
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
     for command_id, result in outcome["commands"].items():
         codes = [run["exit"] for run in result["runs"]]
         shown = ", ".join("timeout" if code is None else str(code) for code in codes)

@@ -516,6 +516,10 @@ def load_profile(relai_dir: Path, key: str) -> tuple[dict, list[str]]:
             problems.append(f'[commands].{name} must be {{ command = "...", timeout_sec = n }}')
     if not isinstance(raw.get("commands", {}), dict):
         problems.append("[commands] must be a table")
+    install_files = raw.get("install_files", [])
+    if not (isinstance(install_files, list) and all(isinstance(g, str) and g for g in install_files)):
+        problems.append("install_files must be a list of paths")
+        install_files = []
     known = raw.get("known_failures", [])
     if not (isinstance(known, list) and all(isinstance(item, str) for item in known)):
         problems.append("known_failures must be a list of strings")
@@ -523,7 +527,7 @@ def load_profile(relai_dir: Path, key: str) -> tuple[dict, list[str]]:
                "user": raw.get("user", "root"), "install": raw.get("install"), "replay": raw.get("replay"),
                "replay_timeout_sec": seconds(raw.get("replay_timeout_sec", PROFILE_COMMAND_TIMEOUT),
                                              "replay_timeout_sec"),
-               "test_globs": globs, "replay_globs": replay_globs,
+               "test_globs": globs, "replay_globs": replay_globs, "install_files": install_files,
                "env": env, "commands": commands, "known_failures": known if isinstance(known, list) else []}
     return profile, problems
 

@@ -214,7 +214,8 @@ repository, one generator), build, validate and review one of them first and fix
 review finds in the builder before building the rest: most findings concern the shared setup,
 and each one found late lands on every task and repeats its validation; record the shared setup
 in the repository's profile (`relai/docs/files.md`, *A repository profile*) and check it with
-`repo_profile.py` before the first task. Start the fresh independent
+`repo_profile.py` before the first task, and start each later task from the validated one
+with `scaffold.py --like`. Start the fresh independent
 [review](references/review-coding-task.md) once a task passes `check_task.py`; it can run
 alongside the health and validity checks, marking the controls pending until their results
 exist, and the reviewer or a scoped follow-up review closes that check on the final task once
