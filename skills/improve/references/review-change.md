@@ -41,10 +41,12 @@ Check, with a verdict (pass, fail, unsure) and quoted evidence for each:
    `records/improve/plan.json` (or the loop contract or equivalent project agreement), without the author's diagnostic notes. Verify
    that the objective, relevant case distribution and measure boundaries serve the user's
    intended outcome under the shared [purpose guidance](../../start/template/README.md#establish-the-purpose).
-   Verify improvement against that objective and the exercised mechanism. Preserved behavioral performance
-   with lower cost or latency is valid. For multiple candidates, selection followed the recorded
-   rule, ties were reported as ties, and best-of-k assessment reuse was authorized and disclosed.
-   Bundles have justified scope and do not claim individual effects without evidence.
+   Verify the claimed tier ([improve-loop](improve-loop.md#execute-and-assess), Acceptance) against
+   that objective and the exercised mechanism, including that its estimate is independent of
+   selection. Preserved behavioral performance with lower cost or latency is valid. For multiple
+   candidates, selection followed the recorded rule, ties were reported as ties, and best-of-k
+   assessment reuse was authorized and disclosed. Bundles have justified scope and do not claim
+   individual effects without evidence.
    The reviewed diff is the delivered revision; any later change requires another review.
 6. **No hidden harm.** Regression coverage fits the change’s reach and plausible risks; relevant
    guardrails have evidence, gaps are disclosed, and credible harm beyond the checked cases is

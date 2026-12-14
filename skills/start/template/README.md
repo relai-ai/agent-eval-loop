@@ -220,6 +220,7 @@ environment error; errors go to stderr. `--json` prints machine-readable output 
 | `python3 relai/bin/screen.py <repo key> inventory\|add\|replay\|case\|verdict\|show\|status` | While picking coding tasks: `inventory` lists changes that touch tests and other files together, from git history alone; `replay <id> [--attempt REV]` runs the fix's tests on the start, the fix and an earlier attempt in offline containers; `case` and `verdict` record where each graded behavior is determined and why a candidate was kept or dropped (the `coding-evals` skill, sources.md) |
 | `python3 relai/bin/scaffold.py <repo key> <candidate id> (--like relai/tests/<task> \| --verifier DIR) [--id ID]` | After a candidate is kept, to start its task: writes the bundle, the Dockerfile, the reference fix, the hidden tests, `params.json` with the protected snapshot, `task.toml` and `controls.json` from the screening record and the profile; `--like` copies the commands, globs, `verify.py`, judges and limits of a task you already validated from the same repository. It prints what is left to write (the request, the behavior, the patch controls) |
 | `python3 relai/bin/check_trajectory.py <trajectory.json> [--turns N]` | On a trajectory from a trial |
+| `python3 relai/bin/check_candidate.py <candidate> [--changes PATH] [--state PATH]` | Before a candidate's measured comparison under the `improve` skill; checks its `changes.md` entry has the labeled lines `docs/files.md` lists and notes a missing or incomplete checkpoint |
 | `python3 relai/bin/check_wiki.py [relai]` | After changing the wiki or a test's `covers`; checks typed pages, a present wiki index and managed attachment JSON syntax, not factual fidelity |
 | `python3 relai/bin/summarize.py <run dir> [--baseline <dir>] [--details] [--json <path>]` | During or after a run; concise by default (a run in progress also shows trials finished of the total and not finished), `--details` for full tables, `--json` for complete per-attempt evidence and candidate/baseline/comparison warnings. Notices do not change the exit status. Comparison JSON reports `observed_change` (`higher`, `lower`, `equal`, `not-comparable`) and descriptive `noise`/`se` |
 | `python3 relai/bin/freeze.py relai/tests/<id>` | Before a test's first real run; `--reason` to re-freeze a change, `--begin-repair --reason` to open an agreed repair, `--check` to report, `--require-controls [--controls PATH]` to refuse unless `controls.py` (or Harbor oracle and nop trials) passed on the current files |
@@ -462,8 +463,8 @@ possible follow-up does not permit overruns, transfers between pools or resets.
 At a limit or stopping point, report which constraint mattered, what was established and what
 remains unsupported. Recommend further resources only for a credible investigation or measurement
 that could change the decision, explaining the expected learning and uncertainty rather than
-promising an improvement. If broken measurement or a missing approach is the bottleneck, explain
-what must change before more repetitions would help. An inconclusive result or no accepted change
+promising an improvement. If broken measurement, or a missing approach after generating
+proposals, is the bottleneck, explain what must change before more repetitions would help. An inconclusive result or no accepted change
 can be the appropriate outcome.
 
 ### Host notes

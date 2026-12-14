@@ -6,7 +6,9 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import PLUGIN, Repo
 
@@ -207,6 +209,69 @@ class CodexTest(HookBase):
         self.assertEqual(context.count("check_wiki.py` reported"), 1)
 
 
+class CompactionTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def run_hook(self, name: str, event: dict, host: str | None = None) -> str:
+        command = [sys.executable, str(HOOK), name, *(["--host", host] if host else [])]
+        result = subprocess.run(command, input=json.dumps({"cwd": str(self.root), **event}),
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def improving(self, state: dict | None = None) -> None:
+        plan = self.root / "relai" / "records" / "improve" / "plan.json"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("{}")
+        if state is not None:
+            path = self.root / "relai" / "work" / "improve" / "state.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(state))
+
+    def test_silent_without_improvement_records(self):
+        self.assertEqual(self.run_hook("resume-context", {"hook_event_name": "SessionStart", "source": "compact"}), "")
+        (self.root / "relai").mkdir()
+        self.assertEqual(self.run_hook("resume-context", {"hook_event_name": "SessionStart", "source": "compact"}), "")
+        self.assertEqual(self.run_hook("compact-focus", {"hook_event_name": "PreCompact", "trigger": "auto"}), "")
+
+    def test_points_back_to_the_checkpoint_after_compaction(self):
+        self.improving({"phase": "measure", "candidate": "c4", "next_step": "confirm c4 fires"})
+        for host in (None, "codex"):
+            out = json.loads(self.run_hook("resume-context", {"hook_event_name": "SessionStart", "source": "compact"}, host))
+            context = out["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SessionStart")
+            self.assertIn("relai/work/improve/state.json", context)
+            self.assertIn("At each moment of measured work", context)
+            self.assertIn("next_step: confirm c4 fires", context)
+
+    def test_finds_records_above_the_cwd_and_tolerates_a_bad_checkpoint(self):
+        self.improving()
+        state = self.root / "relai" / "work" / "improve" / "state.json"
+        state.parent.mkdir(parents=True)
+        state.write_text("not json")
+        sub = self.root / "src"
+        sub.mkdir()
+        result = subprocess.run([sys.executable, str(HOOK), "resume-context"],
+                                input=json.dumps({"cwd": str(sub), "source": "compact"}),
+                                capture_output=True, text=True, timeout=60)
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("The checkpoint records", context)
+
+    def test_only_after_compaction(self):
+        self.improving({"next_step": "x"})
+        self.assertEqual(self.run_hook("resume-context", {"hook_event_name": "SessionStart", "source": "startup"}), "")
+
+    def test_compact_focus_is_plain_text_for_the_summary(self):
+        self.improving()
+        out = self.run_hook("compact-focus", {"hook_event_name": "PreCompact", "trigger": "auto"})
+        self.assertIn("the next required step", out)
+        self.assertFalse(out.startswith("{"))
+
+
 class HookRegistrationTest(unittest.TestCase):
     def commands(self, name: str) -> list[str]:
         config = json.loads((PLUGIN / "hooks" / name).read_text())
@@ -214,16 +279,17 @@ class HookRegistrationTest(unittest.TestCase):
 
     def test_claude_hooks_run_the_hook_script(self):
         commands = self.commands("hooks.json")
-        self.assertEqual(len(commands), 2)
+        self.assertEqual(len(commands), 4)
         for command in commands:
             self.assertIn("${CLAUDE_PLUGIN_ROOT}/hooks/relai_hook.py", command)
-            self.assertIn(command.split()[-1], ("guard-frozen", "check-edit"))
+            self.assertIn(command.split()[-1], ("guard-frozen", "check-edit", "resume-context", "compact-focus"))
 
     def test_codex_manifest_points_at_codex_hooks(self):
         manifest = json.loads((PLUGIN / ".codex-plugin" / "plugin.json").read_text())
         self.assertEqual(manifest["hooks"], "./hooks/codex-hooks.json")
         commands = self.commands("codex-hooks.json")
-        self.assertEqual(len(commands), 2)
+        self.assertEqual(len(commands), 3)
+        self.assertFalse(any("compact-focus" in command for command in commands))
         for command in commands:
             self.assertIn("${PLUGIN_ROOT}/hooks/relai_hook.py", command)
             self.assertTrue(command.endswith("--host codex"))

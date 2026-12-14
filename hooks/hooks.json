@@ -1,5 +1,5 @@
 {
-  "description": "RELAI: ask before editing a frozen test; run the project's checkers after edits under relai/. Silent outside RELAI projects.",
+  "description": "RELAI: ask before editing a frozen test; run the project's checkers after edits under relai/; after the host summarizes earlier context, point improvement work back to its checkpoint. Silent outside RELAI projects.",
   "hooks": {
     "PreToolUse": [
       {
@@ -21,6 +21,30 @@
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/relai_hook.py\" check-edit",
             "timeout": 120
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/relai_hook.py\" resume-context",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "auto|manual",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/relai_hook.py\" compact-focus",
+            "timeout": 10
           }
         ]
       }

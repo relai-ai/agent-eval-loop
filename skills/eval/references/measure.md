@@ -102,6 +102,16 @@ evidence: identify the meaningful change, relevant distribution, guardrails and 
 before spending, consider observed variation, consequences and budget, and record sampling
 choices and revisions as evidence arrives.
 
+Before a comparison, check whether it can show the meaningful change. From the baseline's
+attempts, find which cases vary; cases that always pass or always fail give little signal about
+a small change on their own. Estimate whether the planned selection and repetitions could
+distinguish the meaningful change from noise. If they cannot, change the selection (for example
+the varying cases plus regression checks), the repetitions, or the claim before spending; prefer
+a design that can show a plausible effect over abandoning the question. For a comparison, record
+the predicted effect and what the planned design can resolve with the run's question. When
+you choose cases from baseline attempts, measure the baseline on them again or keep the attempts
+used for choosing out of the comparison, and keep any required complete-set selection.
+
 Reuse a baseline only for comparable runs (`relai/README.md`, Terms), and record why;
 check that relevant validity conditions held on both sides. Generated instances may differ in
 difficulty even when frozen files match; inspect the relevant recorded conditions and qualify

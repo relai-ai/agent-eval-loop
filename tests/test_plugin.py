@@ -31,6 +31,11 @@ class PluginTest(unittest.TestCase):
                  and doc.name != "upgrades.md"]
         self.assertEqual(stale, [], "decision records live under relai/records/")
 
+    def test_improve_skill_fits_what_hosts_reattach(self):
+        """Claude Code re-attaches the first 5,000 tokens of an invoked skill after summarizing; 16,000 characters stays below that."""
+        text = (PLUGIN / "skills" / "improve" / "SKILL.md").read_text()
+        self.assertLess(len(text), 16000, "keep the improve skill short enough to be re-attached whole after summarization")
+
     def test_referenced_files_exist(self):
         missing = []
         for doc in guidance():

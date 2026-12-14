@@ -4,19 +4,26 @@
 Usage (the host passes the hook event as JSON on stdin):
   python3 hooks/relai_hook.py guard-frozen [--host claude|codex]   before a file edit
   python3 hooks/relai_hook.py check-edit [--host claude|codex]     after a file edit
+  python3 hooks/relai_hook.py resume-context [--host claude|codex] after the host summarizes earlier context
+  python3 hooks/relai_hook.py compact-focus                         before Claude Code summarizes earlier context
 
 guard-frozen flags an edit to a frozen test. Claude Code asks the user first; Codex cannot ask
 from a hook (its PreToolUse supports only allow or deny), so there the edit goes ahead and the
 agent is warned instead. check-edit runs the project's own checkers on the edited test or wiki
 page and passes any problems back to the agent.
 
+resume-context and compact-focus serve long improvement work. When the project has improvement
+records, resume-context points the agent back to its checkpoint and the `improve` skill after the
+host summarizes earlier context, and compact-focus asks Claude Code's summary to keep the current
+step. Codex ignores PreCompact output, so it gets only resume-context.
+
 guard-frozen needs only the standard library of any Python 3; check-edit runs the checkers, which need
 Python 3.11+. On an older `python3`, check-edit says so once per project (it leaves a marker in
 relai/work/) instead of failing silently.
 
 Hooks are a convenience for hosts that support them. The guarantees they serve live in the
-project's relai/README.md and its checkers, which work without them. Both hooks do nothing
-outside a RELAI project, and fail open: an unexpected error never blocks the user's work.
+project's relai/README.md, its checkers and the skills, which work without them. The hooks do
+nothing outside a RELAI project, and fail open: an unexpected error never blocks the user's work.
 """
 
 from __future__ import annotations
@@ -35,6 +42,8 @@ JUNK_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".tox
              "node_modules", ".venv", "venv", ".git", ".hg", ".svn"}
 CHECK_TIMEOUT_SEC = 45
 MAX_REPORT_CHARS = 4000
+MAX_CHECKPOINT_CHARS = 1500
+IMPROVE_RECORDS = ("work/improve/state.json", "records/improve/plan.json", "records/loop/state.json")
 
 
 def edited_paths(event: dict) -> list[Path]:
@@ -195,7 +204,57 @@ def old_python_notice(event: dict, host: str) -> dict | None:
     return None
 
 
-HOOKS = {"guard-frozen": guard_frozen, "check-edit": check_edit}
+def improving_relai_dir(event: dict) -> Path | None:
+    """The relai/ directory at or above the session's cwd that holds improvement records."""
+    cwd = Path(event.get("cwd") or ".").resolve()
+    for parent in [cwd, *cwd.parents]:
+        relai_dir = parent / "relai"
+        if any((relai_dir / rel).is_file() for rel in IMPROVE_RECORDS):
+            return relai_dir
+    return None
+
+
+def checkpoint_line(relai_dir: Path) -> str:
+    try:
+        state = json.loads((relai_dir / "work" / "improve" / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(state, dict):
+        return ""
+    parts = [f"{key}: {state[key]}" for key in ("phase", "candidate", "next_step", "updated") if state.get(key)]
+    line = "; ".join(str(part) for part in parts)
+    if len(line) > MAX_CHECKPOINT_CHARS:
+        line = line[:MAX_CHECKPOINT_CHARS] + " [...]"
+    return f" The checkpoint records {line}." if line else ""
+
+
+def resume_context(event: dict, host: str) -> dict | None:
+    if event.get("source", "compact") != "compact":
+        return None
+    relai_dir = improving_relai_dir(event)
+    if not relai_dir:
+        return None
+    context = ("RELAI: earlier context in this session was summarized, and this project has improvement records "
+               "under relai/. If improvement work is in progress, re-read "
+               "relai/work/improve/state.json and the latest entries in relai/changes.md, then the `improve` skill's "
+               "section *At each moment of measured work* and the reference sections it links for the current step, "
+               "before acting." + checkpoint_line(relai_dir))
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
+
+
+def compact_focus(event: dict, host: str) -> str | None:
+    if not improving_relai_dir(event):
+        return None
+    return ("This project has RELAI improvement records. If improvement work is in progress, the summary keeps: "
+            "the current phase, the candidate under work and the next required step; which of its steps (plan, "
+            "challenge, confirming the mechanism fires, checking what the comparison can detect, check_candidate.py) "
+            "are done or skipped with a reason; the agreed limits and what remains of them; and that the `improve` "
+            "skill's section *At each moment of measured work* and the references it links are re-read before the "
+            "next step, with relai/work/improve/state.json as the checkpoint.")
+
+
+HOOKS = {"guard-frozen": guard_frozen, "check-edit": check_edit, "resume-context": resume_context,
+         "compact-focus": compact_focus}
 
 
 def main() -> int:
@@ -214,7 +273,9 @@ def main() -> int:
         output = hook(json.load(sys.stdin), host)
     except Exception:
         return 0
-    if output:
+    if isinstance(output, str):
+        print(output)
+    elif output:
         print(json.dumps(output))
     return 0
 

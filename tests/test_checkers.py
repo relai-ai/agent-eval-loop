@@ -8,11 +8,12 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
 
-from helpers import GOOD_TASK_TOML, HARBOR_TEST_VERSION, Repo, container_engine, harbor_job, harbor_trial, trajectory
+from helpers import GOOD_TASK_TOML, HARBOR_TEST_VERSION, TEMPLATE, Repo, container_engine, harbor_job, harbor_trial, trajectory
 
 
 class Base(unittest.TestCase):
@@ -1005,13 +1006,74 @@ class CloudBuildTest(Base):
                       " ".join(self.check_harbor(HARBOR_TOML).warnings))
 
 
+class CheckCandidateTest(unittest.TestCase):
+    COMPLETE = ("## 2026-12-14 · c4 evidence-first workflow\n"
+                "- Plan: read tests before editing; predicted 10 more test reads; falsified if unchanged.\n"
+                "- **Challenge:** fresh subagent, independent; search found no closer design; kept.\n"
+                "- Fires: test reads before edit, 9/10 vs incumbent 4/10, from staged trajectories.\n"
+                "- Detectable: +0.10 expected; 8 varying tasks x 6 attempts resolve about 0.08.\n")
+
+    def setUp(self) -> None:
+        self.repo = Repo()
+
+    def tearDown(self) -> None:
+        self.repo.close()
+
+    def check(self, changes: str, *args: str, state: dict | None = None):
+        self.repo.write("relai/changes.md", "# Changes\n\n" + changes)
+        if state is not None:
+            self.repo.write("relai/work/improve/state.json", json.dumps(state))
+        return self.repo.run("check_candidate.py", *args)
+
+    def test_complete_entry_passes(self):
+        out = self.check(self.COMPLETE, "c4", state={"phase": "measure", "next_step": "run c4"})
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertNotIn("warning", out.stdout)
+
+    def test_missing_and_empty_lines_fail(self):
+        entry = self.COMPLETE.replace("- Fires: test reads before edit, 9/10 vs incumbent 4/10, from staged trajectories.\n", "")
+        entry = entry.replace("- Detectable: +0.10 expected; 8 varying tasks x 6 attempts resolve about 0.08.", "- Detectable:")
+        out = self.check(entry, "c4", state={"next_step": "x"})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("no '- Fires:' line", out.stdout)
+        self.assertIn("'- Detectable:' is empty", out.stdout)
+
+    def test_uses_the_latest_matching_entry_and_notes_the_checkpoint(self):
+        out = self.check(self.COMPLETE + "\n## 2026-12-15 · c4 revision\n- Plan: x\n", "c4")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("no '- Challenge:' line", out.stdout)
+        self.assertIn("no checkpoint", out.stdout)
+
+    def test_matches_whole_names_and_reports_json(self):
+        out = self.check(self.COMPLETE + "\n## 2026-12-15 · c40 other\n- Plan: x\n", "c4", "--json",
+                         state={"phase": "measure"})
+        report = json.loads(out.stdout)
+        self.assertTrue(report["ok"], report)
+        self.assertIn("has no next_step", " ".join(report["warnings"]))
+        state = self.repo.write("elsewhere/state.json", json.dumps({"next_step": "run"}))
+        out = self.repo.run("check_candidate.py", "c4", "--state", str(state))
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertNotIn("warning", out.stdout)
+
+    def test_unknown_candidate_and_missing_file(self):
+        self.assertIn("mentions 'c9'", self.check(self.COMPLETE, "c9").stdout)
+        missing = self.repo.run("check_candidate.py", "c4", "--changes", "nowhere.md")
+        self.assertEqual(missing.returncode, 2)
+
+    def test_plugin_copy_runs_from_a_project_without_managed_scripts(self):
+        self.repo.write("relai/changes.md", "# Changes\n\n" + self.COMPLETE)
+        out = subprocess.run([sys.executable, str(TEMPLATE / "bin" / "check_candidate.py"), "c4"],
+                             capture_output=True, text=True, cwd=self.repo.root)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+
 class TemplateContentsTest(unittest.TestCase):
     def test_template_ships_only_the_shared_checkers(self):
         from helpers import TEMPLATE
         shipped = sorted(p.name for p in (TEMPLATE / "bin").iterdir() if p.name != "__pycache__")
-        self.assertEqual(shipped, ["_common.py", "apply_setup.py", "benchmark.py", "check_task.py", "check_trajectory.py",
-                                   "check_wiki.py", "controls.py", "freeze.py", "repo_profile.py", "run_queue.py", "scaffold.py", "screen.py",
-                                   "summarize.py"])
+        self.assertEqual(shipped, ["_common.py", "apply_setup.py", "benchmark.py", "check_candidate.py", "check_task.py",
+                                   "check_trajectory.py", "check_wiki.py", "controls.py", "freeze.py", "repo_profile.py",
+                                   "run_queue.py", "scaffold.py", "screen.py", "summarize.py"])
 
 
 class SplitTest(unittest.TestCase):
