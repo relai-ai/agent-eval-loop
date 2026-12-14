@@ -16,8 +16,9 @@ better serves the request and the evidence, and load stage guidance only when re
 scope, budget, authorization, evidence requirements and stage rules still bind.
 
 Goal: useful learning and evidence-backed improvement with human judgment used where needed.
-Every kept change has comparable evidence and regression checks; every candidate decision is
-recorded with its reason. An investigation can produce useful knowledge without a code change.
+Every kept change has comparable evidence, regression checks and its confidence tier; every
+candidate decision is recorded with its reason. An investigation can produce useful knowledge
+without a code change.
 Maintain that knowledge when it helps future work under the
 [shared policy](../start/template/README.md#maintain-useful-knowledge); do not fill an iteration
 with artifact updates that add no durable value.
@@ -94,13 +95,15 @@ stage decisions it covers. It is not approval to skip an uncovered consequential
   arrived. A check that finds nothing new exits quietly; report any host/model usage rather than
   promising that a scheduled check is free.
 - **Delivery:** kept changes accumulate on a branch for review (default), never in the user's
-  working tree unless the contract says so.
+  working tree unless the contract says so. The contract records the improve skill's delivery rule
+  ([improve: Evidence and delivery](../improve/SKILL.md#establish-the-improvement-agreement)).
 
 ## The locked kernel
 
 Hold measurement meaning and relevant comparison conditions stable within an iteration: frozen
-tests and their evaluators, the held-out set and acceptance rule. Budget and authorization also
-stay binding. Supporting implementation repairs or improvements may proceed within scope under
+tests and their evaluators, the held-out set, and the acceptance and delivery rules. Budget and
+authorization also stay binding. Supporting implementation repairs or improvements may proceed
+within scope under
 the shared [adaptation policy](../start/template/README.md#adapting-supplied-implementations);
 changes to measurement meaning require controlled repair and comparable starting evidence. New tests join
 only at an iteration's start, after their fresh review and freeze, and get a baseline on the
@@ -136,9 +139,10 @@ verification, and measurement changes go through the locked kernel.
    alternatives follow its candidate-selection reference.
 6. **Verify the delivered candidate** with comparable before/after evidence and a fresh review of
    the actual delivered diff.
-7. **Accept or roll back** by the improve loop's acceptance rule, judged over the
-   iteration's delivered changes. Preserve the last verified incumbent, record dropped candidates
-   as rejected, and reverify and review the resulting diff. An accepted iteration is a new
+7. **Accept or roll back** at the end of the iteration by the improve loop's Acceptance and the
+   contract's delivery rule, judged over the iteration's delivered changes. Preserve the last
+   accepted incumbent and its tier, record dropped candidates as rejected, and reverify and review
+   the resulting diff. An accepted iteration is a new
    generation of the agent.
 8. **Record and report.** Append the iteration to `state.json` (`relai/docs/files.md`), update `relai/STATUS.md`, and
    send the digest: what started the iteration, what was learned, tests added, experiments and

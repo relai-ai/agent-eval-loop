@@ -5,8 +5,8 @@ description: Change an AI agent or LLM application and verify the change. Fix a 
 
 # Improve the agent
 
-Goal: a verified improvement against the agreed objective with its guardrails held, or a clear
-account of why no change was kept.
+Goal: the best supported change against the agreed objective, delivered with its confidence tier
+and its guardrails held, or a clear account of why none was delivered.
 
 ## Choose the verification path first
 
@@ -40,9 +40,9 @@ merely to complete the flow. Across all paths, maintain useful knowledge under t
 Reuse existing instructions or a loop contract that cover the agreement (`relai/README.md`,
 Terms). Apply the shared purpose guidance and
 [resource policy](../start/template/README.md#resources-and-expectations) to distinguish user
-authorization from your experimental plan. An ordinary improvement request defaults to pursuing a
-verified improvement within current authorization, keeping the incumbent when improvement is not
-established.
+authorization from your experimental plan. An ordinary improvement request defaults to pursuing an
+improvement within current authorization and delivering under the delivery rule (*Evidence and
+delivery* below).
 
 Within the agreement you own the experimental plan: allocating resources among analysis, candidate
 attempts and confirmation, choosing candidate count, cases, batching, repetitions, targeted or
@@ -71,6 +71,11 @@ boundaries. Establish these from the request and project evidence before depende
   ([eval: measure](../eval/references/measure.md)) under the shared policy. Reuse covered expectations
   and check-ins. Use a branch or worktree for review by default, or the user's working tree if
   already authorized. Preserve explicit user limits and requirements while adapting the approach.
+  Settle the delivery rule: what to hand over at the end when the leading candidate is likely but
+  not confirmed better
+  ([improve-loop: Execute and assess](references/improve-loop.md#execute-and-assess)). The user
+  picks, for example delivering only confirmed improvements; without a preference, deliver the
+  leader labelled as unconfirmed.
 
 For managed measured work, record the agreement in `relai/records/improve/plan.json` (`relai/docs/files.md`),
 or use the covering loop contract. Existing project records may serve the same purpose when they
@@ -115,9 +120,9 @@ candidate's `changes.md` entry or the checkpoint, why it does not apply.
 - **Before a measured comparison:** confirm the mechanism fires, check that the comparison can show
   the predicted effect, and run the candidate checker
   ([improve-loop: Before a measured comparison](references/improve-loop.md#before-a-measured-comparison)).
-- **After accepting a candidate:** when the objective is to maximize or minimize a measure,
-  acceptance does not end the work: the accepted candidate becomes the incumbent and work
-  continues within the agreement.
+- **When a candidate is confirmed or leads:** when the objective is to maximize or minimize a
+  measure, this does not end the work; continue within the agreement, using the leader as the base
+  for further candidates when that helps and comparing them with the incumbent as well.
 - **Before stopping with resources left:** state the reason as
   [improve-loop](references/improve-loop.md#record-learn-and-decide-what-comes-next) describes.
 
@@ -136,10 +141,9 @@ optional suggestion.
     scope; changes to supporting tooling follow the shared
     [adaptation policy](../start/template/README.md#adapting-supplied-implementations), preserving
     measurement meaning or restoring comparable evidence before claiming improvement.
-  - Accept an improvement only when evidence supports meaningful improvement within the claimed
-    scope, the agreed guardrails hold within their bounds with supporting evidence, and the
-    predicted mechanism is exercised. Material unmeasured risks can block acceptance; disclosed
-    gaps do not establish that guardrails hold.
+  - Accept and deliver a candidate as improve-loop's *Acceptance* describes. Guardrails need
+    supporting evidence: material unmeasured risks can block delivery, and disclosed gaps do not
+    establish that guardrails hold.
   - A kept improvement has a fresh review ([review-change](references/review-change.md)) of the delivered diff and its evidence that found
     nothing blocking. Any later change to the delivered revision is reviewed again.
   - Every attempted change is recorded in `relai/changes.md` or the project's equivalent history;
@@ -148,8 +152,8 @@ optional suggestion.
     delivered or recommended candidate changes how much work each run does, report its measured
     cost and duration per run next to the baseline's, or say they were not measured.
   - When the agreement is exploration only, report what was learned and what would need further
-    verification without claiming an accepted improvement. Preserve the incumbent when acceptance
-    is not established; promising candidates can remain available for follow-up.
+    verification, with each candidate's tier, without delivering a change. Promising candidates
+    can remain available for follow-up.
 
 ## Shared rules
 

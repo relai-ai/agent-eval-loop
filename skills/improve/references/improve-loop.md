@@ -292,11 +292,23 @@ For a cost or latency objective, follow [cost-latency](cost-latency.md).
   mechanism, judge the mechanism by their pooled estimate
   ([candidate-selection](candidate-selection.md)). Confirm a mechanism only
   when the proposal, diff, exercised path and evidence support it; otherwise state the uncertainty.
-- **Acceptance.** Accept a candidate only when evidence supports the objective, the guardrails
-  hold, the predicted mechanism was exercised, and the fresh review of the delivered diff found
-  nothing blocking. Lower cost or latency with preserved behavior qualifies.
+- **Acceptance.** At the end of the work, the delivery rule picks what is handed over; compare it
+  with the incumbent (the version the work started from). Label each result *confirmed better* (the
+  whole interval of the effect is on the better side of no change, and any agreed minimum effect is
+  met), *likely better, unconfirmed* (the estimate is on the better side, but the interval includes
+  no change) or *no sign of improvement*. For a cost or latency objective the tiers apply to that
+  measure, and preserved behavior is a guardrail. Use paired resampling over tests, as in [verdict:
+  method](../../verdict/references/method.md), or a method the agreement records, for the interval
+  and the chance of being better; the tiers label results and do not gate measurement. Judge on an
+  estimate the choice did not depend on, such as a fresh run or the family estimate
+  ([candidate-selection](candidate-selection.md)); otherwise it is at most unconfirmed. Deliver only
+  when the guardrails hold and the fresh review found nothing blocking. An unexercised predicted
+  mechanism weighs against the claim; it does not block delivery alone. Lead the report with the
+  leader's effect, interval, chance of being better, mechanism evidence and the cost of the
+  measurement that would resolve the uncertainty; then the delivered version, its tier and the
+  delivery rule that chose it.
 - A justified bundle is accepted or rejected at its measured scope. Do not claim component-level
-  contributions without evidence. Preserve the previous incumbent when evidence is inconclusive.
+  contributions without evidence.
 - A miswired or incomplete implementation does not disprove the underlying mechanism. Within the
   agreed limits, fix it and measure again before rejecting the mechanism; a repair counts toward
   any candidate or attempt limit. When a limit prevents this, report the mechanism
@@ -337,8 +349,8 @@ reason to stop: generate new ones ([Generate and diversify proposals](#generate-
 and keep working. Common reasons to stop early are:
 
 - the agreed objective is met and confirmed (when the objective is to maximize or minimize a
-  measure, acceptance does not meet it: the accepted candidate becomes the incumbent and work
-  continues within the agreement);
+  measure, a confirmed or leading candidate does not meet it: work continues within the
+  agreement);
 - an agreed limit is reached, such as money, time, rounds, attempts or candidates;
 - the remaining resources cannot cover a useful measurement plus justified final verification,
   shown with the observed costs of both and what remains;

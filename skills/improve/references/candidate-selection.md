@@ -34,6 +34,8 @@ for choosing ([eval: benchmarks](../../eval/references/benchmarks.md)).
 
 ## Reporting
 
-Report how many candidates were tried, which rule chose the delivered one, any unresolved ties,
+Report how many candidates were tried, which rule chose the delivered one, the fresh or family
+estimate its tier rests on ([improve-loop](improve-loop.md#execute-and-assess), Acceptance), any
+unresolved ties,
 and repeated use of held-out or final evidence. An improved development or held-out score may be
 reported with those limits; never label it an untouched final result.
