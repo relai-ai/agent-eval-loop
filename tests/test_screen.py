@@ -5,8 +5,10 @@ Run: python3 -m unittest discover -s tests"""
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -183,6 +185,38 @@ class ScreeningTest(unittest.TestCase):
         args = Namespace(key="calc", id="no-change", attempt=None, engine=None)
         self.assertEqual(self.screen.replay(args, self.project.relai), 1)
         self.assertFalse(self.record()["candidates"][0]["replayed"]["start_fails"])
+
+    @unittest.skipUnless(have_pytest(), "pytest is not installed")
+    def test_replay_stops_a_hanging_start_early_and_records_it_as_timed_out(self):
+        self.profile('replay_timeout_sec = 300')
+        self.run_screen("inventory")
+        copied, limits = [], {}
+        real_copy, real_run = self.engine.copy, self.engine.run
+
+        def copy(name, source, dest):
+            copied.append(Path(source).name)
+            real_copy(name, source, dest)
+
+        def run(name, script, user="root", workdir=None, timeout=None):
+            if timeout is None:
+                return real_run(name, script, user=user, workdir=workdir)
+            limits[copied[-1]] = timeout
+            if copied[-1] == "start":
+                return None, "1 passed\ntimed out"
+            return real_run(name, script, user=user, workdir=workdir, timeout=timeout)
+        self.engine.copy, self.engine.run = copy, run
+        args = Namespace(key="calc", id="pr-12", attempt=None, engine=None)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.screen.replay(args, self.project.relai), 1)
+        self.assertEqual(copied[-2:], ["fix", "start"])
+        self.assertEqual((limits["fix"], limits["start"]), (300, 120))
+        candidate = self.record()["candidates"][0]
+        self.assertTrue(candidate["replays"]["start"]["timed_out"])
+        self.assertEqual(candidate["replayed"]["start_timed_out"], True)
+        self.assertIn("start did not finish", out.getvalue())
+        self.assertNotIn("do not fail at the start", out.getvalue())
+        self.assertIn("start times out", self.run_screen("status").stdout)
 
     def test_inventory_reads_the_named_branch_and_survives_odd_commit_subjects(self):
         repo = self.src["repo"]

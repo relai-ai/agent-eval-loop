@@ -31,8 +31,11 @@ network runs that command on three kinds of tree, each the start commit with the
   attempt     with the other changes of an earlier attempt (--attempt REV: a pull request's first commit, a
               closed pull request's head). Fetch it into relai/work/screening/<key>/repo.git first, under
               refs/attempts/, which later fetches leave alone.
-It records each exit code and keeps the full output under relai/work/screening/<key>/logs/<id>/. An exit
-code does not say why tests failed: read the log before relying on it.
+It runs the fix first. When the fix passes, every other run is stopped after 10 times the fix's run time
+(at least 120 s, at most replay_timeout_sec), so tests that hang without the fix do not wait out the full
+limit. A run that is stopped is recorded as timed out, which is neither a pass nor a failure. It records
+each exit code and keeps the full output under relai/work/screening/<key>/logs/<id>/. An exit code does not
+say why tests failed: read the log before relying on it.
 
 case records one behavior the hidden tests would grade and where it is determined: request, docs,
 existing-test, start-code, review (first decided in review) or nothing. `verdict keep` refuses (exit 1) while a
@@ -69,6 +72,8 @@ DECISIONS = ("keep", "reserve", "drop")
 STATES = {"keep": "kept", "reserve": "reserved", "drop": "dropped"}
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 REF_PATTERNS = (re.compile(r"^Merge pull request #(\d+)"), re.compile(r"\(#(\d+)\)\s*$"))
+MIN_LIMIT_AFTER_FIX = 120
+LIMIT_TIMES_FIX = 10
 PATCH_OPTIONS = ("--binary", "--no-ext-diff", "--no-color", "--no-renames", "--unified=3", "--src-prefix=a/",
                  "--dst-prefix=b/")
 
@@ -260,7 +265,7 @@ def replay(args, relai_dir: Path) -> int:
     git_dir = source_repo(relai_dir, args.key, fetch=False)
     with record(relai_dir, args.key, write=False) as data:
         candidate = dict(find(data, args.id))
-    variants = [("start", None), ("fix", candidate["fix"])]
+    variants = [("fix", candidate["fix"]), ("start", None)]
     for rev in args.attempt or []:
         try:
             sha = git("rev-parse", "--verify", f"{rev}^{{commit}}", cwd=git_dir).strip()
@@ -278,14 +283,15 @@ def replay(args, relai_dir: Path) -> int:
     logs = relai_dir / "work" / "screening" / args.key / "logs" / candidate["id"]
     logs.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="relai-screen-"))
-    results, image = {}, None
+    results, image, limit = {}, None, profile["replay_timeout_sec"]
     try:
         checkout(git_dir, candidate["start"], scratch / "install")
         image, _ = prepare(engine, relai_dir, args.key, profile, scratch / "install")
         for label, rev in variants:
             tree = scratch / label
             problem = variant_tree(git_dir, candidate, rev, tree, profile["test_globs"])
-            result = {"rev": rev or candidate["start"], "applied": problem is None, "exit": None, "seconds": 0.0}
+            result = {"rev": rev or candidate["start"], "applied": problem is None, "exit": None, "seconds": 0.0,
+                      "timed_out": False}
             if problem:
                 result["detail"] = problem
             else:
@@ -296,16 +302,20 @@ def replay(args, relai_dir: Path) -> int:
                     gone = " ".join(shlex.quote(path) for path in removed_paths(tree))
                     engine.run(name, f"cd {shlex.quote(workspace)} && rm -f -- {gone}; "
                                      f"chown -R {shlex.quote(user)} {shlex.quote(workspace)}")
-                    code, output = engine.run(name, command, user=user, workdir=workspace,
-                                              timeout=profile["replay_timeout_sec"])
+                    ran = time.monotonic()
+                    code, output = engine.run(name, command, user=user, workdir=workspace, timeout=limit)
+                    spent = time.monotonic() - ran
                     log = logs / f"{label}.log"
                     log.write_text(output, encoding="utf-8")
                     result.update({"exit": code, "seconds": round(time.monotonic() - began, 1),
+                                   "timed_out": code is None, "limit_sec": limit,
                                    "log": log.relative_to(relai_dir).as_posix()})
+                    if label == "fix" and code == 0:
+                        limit = min(limit, max(MIN_LIMIT_AFTER_FIX, LIMIT_TIMES_FIX * spent))
                 finally:
                     engine.remove(name)
             results[label] = result
-            shown = ("changes did not apply" if problem else "timeout" if result["exit"] is None
+            shown = ("changes did not apply" if problem else f"timed out at {round(limit)} s" if result["timed_out"]
                      else f"exit {result['exit']}")
             print(f"{label}: {shown} ({result['seconds']} s)", flush=True)
     except RuntimeError as exc:
@@ -319,10 +329,15 @@ def replay(args, relai_dir: Path) -> int:
     with record(relai_dir, args.key) as data:
         stored = find(data, args.id)
         stored["replays"].update(results)
-        stored["replayed"] = {"at": now(), "command": command, "start_fails": start_fails, "fix_passes": fix_passes}
+        stored["replayed"] = {"at": now(), "command": command, "start_fails": start_fails, "fix_passes": fix_passes,
+                              "start_timed_out": results["start"]["timed_out"]}
         if stored["state"] == "inventoried":
             stored["state"] = "replayed"
-    if not start_fails:
+    for label, result in results.items():
+        if result["timed_out"]:
+            print(f"notice: {label} did not finish in {round(result['limit_sec'])} s, so its result is unknown; read "
+                  f"{result['log']}. Tests that hang need a deadline before they can grade")
+    if not start_fails and not results["start"]["timed_out"]:
         print("notice: the fix's tests do not fail at the start, so they do not show the reported behavior")
     if not fix_passes:
         print("notice: the fix's tests do not pass with the fix here; check the install and the replay command")
@@ -378,7 +393,9 @@ def status(args, relai_dir: Path) -> int:
           + ", ".join(f"{sum(c['state'] == state for c in candidates)} {state}" for state in states))
     for candidate in candidates:
         replayed = candidate.get("replayed")
-        checks = "" if not replayed else (f" start {'fails' if replayed['start_fails'] else 'passes'}, "
+        start = "" if not replayed else ("times out" if replayed.get("start_timed_out")
+                                         else "fails" if replayed["start_fails"] else "passes")
+        checks = "" if not replayed else (f" start {start}, "
                                           f"fix {'passes' if replayed['fix_passes'] else 'fails'};")
         reason = f" {candidate['verdict']['reason']}" if candidate["verdict"] else ""
         print(f"  {candidate['id']} [{candidate['state']}] {candidate['fix_date']} {candidate['subject'][:70]};"
