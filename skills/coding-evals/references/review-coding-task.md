@@ -75,16 +75,19 @@ preferences for the user, and verify that the planned measures support the inten
     assumptions that could change task validity between runs. Use
     [validity across runs](../../eval/references/test-design.md#validity-across-runs) when relevant.
 
-Report each verdict, then findings: what is wrong, the evidence, and the change that would fix it,
-marked blocking or advisory. Write the report to `relai/records/reviews/coding-task-<id>-<date>.md`
-if you can write files; otherwise return it.
-
 ## Before building
 
 When asked to review candidates before they are built, there is no task directory yet. Read each
 candidate's request, the fix's tests, its source and its record (`screen.py show`, or the task
 record). Apply check 1 to the proposed request. Then, for every behavior the tests would grade,
 check that the request, documentation, existing tests or code at the start commit determine it
-([sources](sources.md), *Read the fix's tests*), opening the cited line or path yourself. A behavior first decided in review, or one an earlier attempt fails only because of a
-case nothing at the start determines, is a blocking finding unless the proposed request states
-it in a form check 1 allows. Say for each candidate: build, build after a named change, or drop.
+([sources](sources.md), *Read the fix's tests*), opening the cited line or path yourself. A
+behavior first decided in review, or one an earlier attempt fails only because of a case nothing
+at the start determines, is a blocking finding unless the proposed request states it in a form
+check 1 allows. Say for each candidate: build, build after a named change, or drop.
+
+## Report
+
+Report each verdict, then findings: what is wrong, the evidence, and the change that would fix it,
+marked blocking or advisory. Write the report to `relai/records/reviews/coding-task-<id>-<date>.md`
+if you can write files; otherwise return it.

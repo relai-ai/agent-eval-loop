@@ -87,7 +87,8 @@ earlier attempt or a request you wrote or changed; the user can decline that rev
 When review corrected a pull request or a developer corrected a session, the work before the
 correction (the pull request's first commit, the session's first finished change) shows what the
 task should catch. Apply its source changes at the start commit, add the fix's tests, and run
-them: they should fail on the corrected behavior (`screen.py replay --attempt` does this). It is one patch and one test run, so do it
+them: they should fail on the corrected behavior (`screen.py replay --attempt` does this). It is
+one patch and one test run, so do it
 before the task list goes to the user and again after any test change you propose. A first
 attempt that passes means the task does not measure the correction: say so with the task, and
 let the user keep it as an ordinary task, change the request or drop it, rather than reshaping

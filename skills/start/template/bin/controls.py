@@ -55,7 +55,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (
-    HIDING_METHODS, controls_record, declared_evaluators, dir_digest, load_controls, load_json, load_toml,
+    HIDING_METHODS, controls_record, declared_evaluators, dir_digest, fail, load_controls, load_json, load_toml,
     relai_root, test_key,
 )
 
@@ -121,7 +121,7 @@ def find_engine(requested: str | None) -> Engine:
     for cli in [requested] if requested else ["docker", "podman"]:
         if cli and shutil.which(cli) and subprocess.run([cli, "info"], capture_output=True).returncode == 0:
             return Engine(cli)
-    raise SystemExit("error: no running docker- or podman-compatible container engine (name one with --engine)")
+    fail("no running docker- or podman-compatible container engine (name one with --engine)")
 
 
 def changed_files(patch: str) -> list[str]:

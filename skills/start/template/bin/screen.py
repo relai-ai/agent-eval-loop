@@ -69,7 +69,8 @@ DECISIONS = ("keep", "reserve", "drop")
 STATES = {"keep": "kept", "reserve": "reserved", "drop": "dropped"}
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 REF_PATTERNS = (re.compile(r"^Merge pull request #(\d+)"), re.compile(r"\(#(\d+)\)\s*$"))
-PATCH_OPTIONS = ("--binary", "--no-ext-diff", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/")
+PATCH_OPTIONS = ("--binary", "--no-ext-diff", "--no-color", "--no-renames", "--unified=3", "--src-prefix=a/",
+                 "--dst-prefix=b/")
 
 
 def now() -> str:
@@ -200,7 +201,7 @@ def add(args, relai_dir: Path) -> int:
         git("merge-base", "--is-ancestor", start, fix, cwd=git_dir)
     except RuntimeError as exc:
         fail(f"--start must be a commit the fix descends from ({exc})")
-    date, subject = git("log", "-1", "--format=%cI%x1f%s", fix, cwd=git_dir).strip().split("\x1f", 1)
+    date, subject = git("log", "-1", "--format=%cI%x1f%s", fix, cwd=git_dir).rstrip("\n").split("\x1f", 1)
     if args.id and not ID_RE.match(args.id):
         fail("--id must be a lowercase slug")
     with record(relai_dir, args.key) as data:
@@ -232,6 +233,8 @@ def variant_tree(git_dir: Path, candidate: dict, rev: str | None, dest: Path, gl
         if paths:
             patch = subprocess.run(["git", "diff", *PATCH_OPTIONS, base, rev, "--", *paths], cwd=git_dir,
                                    capture_output=True)
+            if patch.returncode != 0:
+                raise RuntimeError(f"git diff failed: {patch.stderr.decode(errors='replace').strip()[-400:]}")
             applied = subprocess.run(["git", "apply", "--3way", "--whitespace=nowarn"], cwd=dest, input=patch.stdout,
                                      capture_output=True)
             if applied.returncode != 0:

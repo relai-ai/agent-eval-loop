@@ -497,7 +497,7 @@ def load_profile(relai_dir: Path, key: str) -> tuple[dict, list[str]]:
         replay_globs = globs
 
     def seconds(value, where: str):
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
             problems.append(f"{where} must be a positive number of seconds")
             return PROFILE_COMMAND_TIMEOUT
         return value
