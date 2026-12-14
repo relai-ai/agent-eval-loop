@@ -49,7 +49,8 @@ relai/work/controls/<test key>.json with the task's digest and every control's s
 freeze.py --require-controls reads, and exits 1 when a control fails. A run with --only keeps the other
 controls' earlier passes in the record, so the next full run can reuse them. It needs a docker- or
 podman-compatible container engine, removes its containers, and calls no model. It keeps the task's image
-for the next run and removes the task's images built from an older environment/; --clean removes them all.
+for the next run. --clean removes every image named for this task id, including one another project built
+for a task with the same id.
 """
 
 from __future__ import annotations
@@ -481,9 +482,6 @@ def main() -> int:
     if to_run:
         engine = find_engine(args.engine)
         engine.build(task / "environment", image)
-        for tag in engine.tags(f"relai-controls-{task.name}"):
-            if tag != image:
-                engine.remove_image(tag)
         jobs = args.jobs if args.jobs and args.jobs > 0 else default_jobs(engine, settings)
         ran = run_controls(engine, image, task, settings, to_run, jobs, report)
     results = [{**(earlier.get(c["id"]) or ran[c["id"]]), "key": keys[c["id"]]} for c in controls]

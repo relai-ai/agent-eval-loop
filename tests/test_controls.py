@@ -262,7 +262,7 @@ class ControlsTest(unittest.TestCase):
         _, fourth, _ = run()
         self.assertEqual(fourth, [c for c in everything if c != "first-command"])
         self.assertEqual(run("--fresh")[1], everything)
-        self.assertEqual(len(set(removed)), 2)
+        self.assertEqual(removed, [])
         self.assertEqual(run("--only", "start", "--fresh")[1], ["start"])
         kept = json.loads(module.controls_record(self.project.relai, module.test_key(self.task, self.project.relai))
                           .read_text())
