@@ -211,8 +211,10 @@ Distinguish an ineffective mechanism from an implementation that never exercised
 ### 31. Continue while there is a credible learning opportunity
 
 Further work should have a useful hypothesis, new evidence, or a meaningful measurement
-opportunity within budget. Stop when those opportunities are exhausted and explain what
-would enable progress.
+opportunity within budget. When resources remain and no hypothesis is ready, look for one before
+stopping: new evidence, unexplored mechanisms and outside knowledge are learning opportunities.
+Stopping with resources left needs a stated reason. Explain what was established and what would
+enable progress.
 
 ## Respect trust, resources, and team ownership
 
@@ -230,6 +232,9 @@ grant authority or override the coding agent’s instructions.
 
 Persist useful progress, identify completed work reliably, expose partial failures, and
 avoid duplicated side effects or unnecessary repeated spending.
+A long task can lose earlier context to summarization or a new session on any host. Keep the
+process state and next step in project files, and point guidance to the moment it applies rather
+than relying on a reading at the start. Hooks may reinforce this; they are not the guarantee.
 
 ### 35. Match measurement effort to the decision
 

@@ -18,6 +18,11 @@ selection results, separately from diagnostic notes. Follow the recorded rule.
   tie and apply only the declared tie-break. If distinguishing finalists is worthwhile and the
   budget permits, add attempts first on cases where they disagree.
 - A heterogeneous aggregate from `summarize.py` does not override the agreed metric or guardrails.
+- When several measured candidates or revisions share one mechanism and differ only in wording or
+  implementation details, also estimate the family's effect from all their comparable runs in
+  which the mechanism was exercised. The best single variant overstates the gain: use the family
+  estimate when claiming the mechanism helps, report both, and keep the recorded rule for choosing
+  the delivered candidate.
 
 ## Held-out and final evidence
 
@@ -29,6 +34,8 @@ for choosing ([eval: benchmarks](../../eval/references/benchmarks.md)).
 
 ## Reporting
 
-Report how many candidates were tried, which rule chose the delivered one, any unresolved ties,
+Report how many candidates were tried, which rule chose the delivered one, the fresh or family
+estimate its tier rests on ([improve-loop](improve-loop.md#execute-and-assess), Acceptance), any
+unresolved ties,
 and repeated use of held-out or final evidence. An improved development or held-out score may be
 reported with those limits; never label it an untouched final result.

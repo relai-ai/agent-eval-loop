@@ -5,8 +5,8 @@ description: Change an AI agent or LLM application and verify the change. Fix a 
 
 # Improve the agent
 
-Goal: a verified improvement against the agreed objective with its guardrails held, or a clear
-account of why no change was kept.
+Goal: the best supported change against the agreed objective, delivered with its confidence tier
+and its guardrails held, or a clear account of why none was delivered.
 
 ## Choose the verification path first
 
@@ -40,9 +40,9 @@ merely to complete the flow. Across all paths, maintain useful knowledge under t
 Reuse existing instructions or a loop contract that cover the agreement (`relai/README.md`,
 Terms). Apply the shared purpose guidance and
 [resource policy](../start/template/README.md#resources-and-expectations) to distinguish user
-authorization from your experimental plan. An ordinary improvement request defaults to pursuing a
-verified improvement within current authorization, keeping the incumbent when improvement is not
-established.
+authorization from your experimental plan. An ordinary improvement request defaults to pursuing an
+improvement within current authorization and delivering under the delivery rule (*Evidence and
+delivery* below).
 
 Within the agreement you own the experimental plan: allocating resources among analysis, candidate
 attempts and confirmation, choosing candidate count, cases, batching, repetitions, targeted or
@@ -51,7 +51,9 @@ choices and their rationale, then adapt them to evidence and remaining resources
 allocation is not an approval checkpoint or a menu of methods for the user to enable or disable.
 Record these choices as agent decisions rather than user requirements. Candidate estimates and
 unsuccessful attempts inform reassessment; they do not establish an additional fixed stopping
-quota. Ask only about uncovered intent, authorization, conflicts or changes to the agreement's
+quota. While authorized resources remain, continuing is the default; stopping early needs a
+stated reason ([improve-loop](references/improve-loop.md#record-learn-and-decide-what-comes-next)).
+Ask only about uncovered intent, authorization, conflicts or changes to the agreement's
 boundaries. Establish these from the request and project evidence before dependent work:
 
 - **Objective and guardrails:** the intended outcome, decision metric and applicable bounds.
@@ -61,11 +63,19 @@ boundaries. Establish these from the request and project evidence before depende
 - **Resources:** applicable allowances, limits and their coverage. Ask for a missing limit when
   paid execution or the integration requires it, including a maximum concurrency before parallel
   runs ([resource policy](../start/template/README.md#resources-and-expectations)); do not require
-  every kind of cap for every task.
+  every kind of cap for every task. When your plan may include model calls outside the declared
+  runs, such as single-call probes or decision-point replays ([prompting](references/prompting.md)),
+  establish with the other resource terms whether the allowance covers them and how their spend is
+  recorded, asking only when the request and existing agreement do not settle it.
 - **Evidence and delivery:** record your provisional measurement and verification approach
   ([eval: measure](../eval/references/measure.md)) under the shared policy. Reuse covered expectations
   and check-ins. Use a branch or worktree for review by default, or the user's working tree if
   already authorized. Preserve explicit user limits and requirements while adapting the approach.
+  Settle the delivery rule: what to hand over at the end when the leading candidate is likely but
+  not confirmed better
+  ([improve-loop: Execute and assess](references/improve-loop.md#execute-and-assess)). The user
+  picks, for example delivering only confirmed improvements; without a preference, deliver the
+  leader labelled as unconfirmed.
 
 For managed measured work, record the agreement in `relai/records/improve/plan.json` (`relai/docs/files.md`),
 or use the covering loop contract. Existing project records may serve the same purpose when they
@@ -80,6 +90,45 @@ With agent-neutral tests that several agents run, improve one agent at a time: i
 or its code when this repository develops it. The other agents' scores are context for the
 report, never targets ([agent-neutral](../eval/references/agent-neutral.md)).
 
+## At each moment of measured work
+
+These steps keep spending on measurements that can answer their question. Each belongs to a moment
+named below: read the linked section at that moment rather than relying on an earlier reading,
+which may no longer be in your context. Do each step at its moment unless you record, in the
+candidate's `changes.md` entry or the checkpoint, why it does not apply.
+
+- **When starting or resuming, and whenever earlier context was summarized or seems incomplete:**
+  read the checkpoint and the latest `changes.md` entries, and continue from the recorded next
+  step ([improve-loop: Recover after interruption](references/improve-loop.md#recover-after-interruption)).
+  Update the checkpoint at each moment below.
+- **Before the first candidate:** unless the project already records one, write a short profile of
+  how each model the agent uses responds to instructions, from its documentation when web access is
+  available and permitted, and a few single-call probes covered by the agreement
+  ([prompting](references/prompting.md#learn-how-the-model-responds-to-instructions)).
+- **When diagnosing a behavioral failure:** probe the decision point where behavior goes wrong
+  before proposing a change (improve-loop,
+  [Diagnosing and proposing changes](references/improve-loop.md#diagnosing-and-proposing-changes),
+  step 2). Use runs to confirm what probes suggest; a run costs far more than a probe.
+- **Before choosing the next candidate, and whenever no proposal is ready:** widen the options
+  ([Generate and diversify proposals](references/improve-loop.md#generate-and-diversify-proposals)).
+  For several alternatives or revisions of one mechanism, follow
+  [candidate-selection](references/candidate-selection.md).
+- **Before building a candidate:** write its plan and have it challenged, including a search for
+  published designs at the same decision point when web search is available and permitted
+  (improve-loop, [Diagnosing and proposing changes](references/improve-loop.md#diagnosing-and-proposing-changes),
+  steps 6 and 7). For changes to instructions a model reads, follow [prompting](references/prompting.md).
+- **Before a measured comparison:** confirm the mechanism fires, check that the comparison can show
+  the predicted effect, and run the candidate checker
+  ([improve-loop: Before a measured comparison](references/improve-loop.md#before-a-measured-comparison)).
+- **When a candidate is confirmed or leads:** when the objective is to maximize or minimize a
+  measure, this does not end the work; continue within the agreement, using the leader as the base
+  for further candidates when that helps and comparing them with the incumbent as well.
+- **Before stopping with resources left:** state the reason as
+  [improve-loop](references/improve-loop.md#record-learn-and-decide-what-comes-next) describes.
+
+When what to investigate next is unclear, [prioritization](references/prioritization.md) offers an
+optional suggestion.
+
 ## Done when
 
 - Direct fix: the correction has relevant repository evidence and a proportional diff review, and
@@ -92,18 +141,19 @@ report, never targets ([agent-neutral](../eval/references/agent-neutral.md)).
     scope; changes to supporting tooling follow the shared
     [adaptation policy](../start/template/README.md#adapting-supplied-implementations), preserving
     measurement meaning or restoring comparable evidence before claiming improvement.
-  - Accept an improvement only when evidence supports meaningful improvement within the claimed
-    scope, the agreed guardrails hold within their bounds with supporting evidence, and the
-    predicted mechanism is exercised. Material unmeasured risks can block acceptance; disclosed
-    gaps do not establish that guardrails hold.
+  - Accept and deliver a candidate as improve-loop's *Acceptance* describes. Guardrails need
+    supporting evidence: material unmeasured risks can block delivery, and disclosed gaps do not
+    establish that guardrails hold.
   - A kept improvement has a fresh review ([review-change](references/review-change.md)) of the delivered diff and its evidence that found
     nothing blocking. Any later change to the delivered revision is reviewed again.
   - Every attempted change is recorded in `relai/changes.md` or the project's equivalent history;
     update `relai/STATUS.md` when using managed state. You reported the objective, before/after evidence, remaining failures, candidates tried, selection
-    basis, spend, delivery location and evidence limits, or why no change survived.
+    basis, spend, delivery location and evidence limits, or why no change survived. When the
+    delivered or recommended candidate changes how much work each run does, report its measured
+    cost and duration per run next to the baseline's, or say they were not measured.
   - When the agreement is exploration only, report what was learned and what would need further
-    verification without claiming an accepted improvement. Preserve the incumbent when acceptance
-    is not established; promising candidates can remain available for follow-up.
+    verification, with each candidate's tier, without delivering a change. Promising candidates
+    can remain available for follow-up.
 
 ## Shared rules
 
@@ -142,8 +192,3 @@ suggested methods to the request while preserving authorization and honest evide
   Authorized repairs follow the *Frozen tests* rule (`relai/README.md`; `freeze.py --begin-repair`
   once agreed), with comparable measurements restored before reuse. A score alone does not
   establish a test defect. No change kept is a valid result.
-
-## Choosing among candidates
-
-For several alternatives, follow [candidate-selection](references/candidate-selection.md). When what to investigate
-next is unclear, [prioritization](references/prioritization.md) offers an optional suggestion.

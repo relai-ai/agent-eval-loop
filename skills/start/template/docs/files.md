@@ -411,11 +411,23 @@ only editing hooks read it, to stop asking before each edit of that test.
 
 ## `changes.md`
 
-One `## ` entry per attempted change to the agent, newest last: the date and a one-line title;
-where the change lives (branch, commit or worktree); the diagnosis it acted on; the tests
-targeted and checked; the before and after scores from comparable runs; the verdict (kept,
-rejected, or left for review) with the reason. A rejected change stays recorded so nobody
-retries it blindly.
+One `## ` entry per attempted change to the agent, newest last: the date and a one-line title; where
+the change lives (branch, commit or worktree); the diagnosis it acted on; the tests targeted and
+checked; the before and after scores from comparable runs; the verdict (kept as confirmed or as
+likely better but unconfirmed, rejected, or left for review) with the reason. A rejected change
+stays recorded so nobody retries it blindly.
+
+An entry for a candidate measured under the `improve` skill also has these labeled lines, written
+before its measured comparison and checked by `check_candidate.py`. A value may instead give the
+reason an item does not apply.
+
+- `- Plan:` the decision point, the predicted change, how many targeted failures it could change at
+  best, and the evidence that would show the plan wrong.
+- `- Challenge:` who challenged it, whether it was independent, any search, and the outcome.
+- `- Fires:` the signal that shows the mechanism was used, its rate for the candidate and the
+  incumbent, and whether replays, trajectories or logs showed it (a model or settings swap fires
+  by construction).
+- `- Detectable:` the predicted effect and what the planned selection and repetitions can resolve.
 
 ## `decisions.md` and `UPSTREAM.md`
 
@@ -508,10 +520,14 @@ and keep protected assessment contents out. Raw runs, candidates and scratch sta
 ## `records/improve/` and `work/improve/`
 
 - `records/improve/plan.json`: the improvement agreement (README, Terms): objective, guardrails and their bounds,
-  scope, the selection rule when several candidates compete, `budget_usd` and `since` (an ISO
-  date; the board counts spend from it). During a loop, use its contract instead of duplicating
+  scope, the selection rule when several candidates compete, the delivery rule for a leader that is
+  likely but not confirmed better, `budget_usd` and `since` (an ISO date; the board counts spend
+  from it). During a loop, use its contract instead of duplicating
   covered agreement or budget fields here.
-- `work/improve/state.json`: active experiment work, as a checkpoint for resuming.
+- `work/improve/state.json`: active experiment work, as a checkpoint for resuming and for
+  re-reading when earlier context was summarized: `phase`, `candidate`, `next_step`, `families`
+  (idea families tried and open), `resources_left` and `updated`. `resources_left` is a snapshot
+  as of `updated`; the agreement and the recorded spend are authoritative.
 - `records/improve/notes.md`: evidence-backed lessons, updated rather than appended.
 
 ## `records/loop/state.json`
@@ -534,8 +550,9 @@ records are `changes.md`, `decisions.md` and the runs):
 
 `trigger` names what started it (first run, new traces, new answers, new tests, user request,
 investigation). `rounds` counts experiment rounds, including diagnosis; `candidates_tried` counts
-actual candidate attempts; `changes_kept` counts accepted candidates. `verdict` is `accepted`
-when delivered changes passed verification, `rejected` when candidates were tried and none
-survived, or `none`. Held-out values are null without a held-out set. `human_decisions` counts
-the answers, approvals and vetoes the user gave: the loop's measure of human time. This file
+actual candidate attempts; `changes_kept` counts accepted candidates. `verdict` is `accepted` when
+delivered changes passed verification (with their tier in `reason`), `rejected` when candidates were
+tried and none survived, or `none`. Held-out values are null without a held-out set.
+`human_decisions` counts the answers, approvals and vetoes the user gave: the loop's measure of
+human time. This file
 summarizes orchestration; it is never evidence that a candidate ran or was accepted.
