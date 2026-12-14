@@ -60,6 +60,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -252,9 +253,10 @@ def verdict(expect: dict, scores: dict) -> tuple[bool, str]:
 
 def run_control(engine: Engine, image: str, task: Path, settings: dict, control: dict) -> dict:
     began = time.monotonic()
-    name = engine.start(image, settings["cpus"], settings["memory_mb"])
     workspace, user = settings["workspace"], settings["agent_user"]
+    name = None
     try:
+        name = engine.start(image, settings["cpus"], settings["memory_mb"])
         if control["id"] == "first-command":
             who = "root" if control.get("stand_in") else user
             code, output = engine.run(name, control["command"], user=who, workdir=workspace,
@@ -296,7 +298,42 @@ def run_control(engine: Engine, image: str, task: Path, settings: dict, control:
     except RuntimeError as exc:
         return {"id": control["id"], "ok": False, "detail": str(exc), "seconds": round(time.monotonic() - began, 1)}
     finally:
-        engine.remove(name)
+        if name:
+            engine.remove(name)
+
+
+class Stoppable:
+    """An engine whose containers can all be removed at once, after which it starts no more."""
+
+    def __init__(self, engine: Engine):
+        self.engine, self.live, self.lock, self.stopped = engine, set(), threading.Lock(), False
+
+    def __getattr__(self, name: str):
+        return getattr(self.engine, name)
+
+    def start(self, *args, **kwargs) -> str:
+        with self.lock:
+            if self.stopped:
+                raise RuntimeError("the run was stopped")
+        name = self.engine.start(*args, **kwargs)
+        with self.lock:
+            self.live.add(name)
+            stopped = self.stopped
+        if stopped:
+            self.remove(name)
+            raise RuntimeError("the run was stopped")
+        return name
+
+    def remove(self, name: str) -> None:
+        self.engine.remove(name)
+        with self.lock:
+            self.live.discard(name)
+
+    def stop(self) -> None:
+        with self.lock:
+            self.stopped, names = True, list(self.live)
+        for name in names:
+            self.remove(name)
 
 
 def control_keys(task: Path, settings: dict, controls: list[dict]) -> dict:
@@ -331,10 +368,10 @@ def default_jobs(engine: Engine, settings: dict) -> int:
 def run_controls(engine: Engine, image: str, task: Path, settings: dict, controls: list[dict], jobs: int,
                  report) -> dict:
     """Run the controls, `jobs` at a time; a control that fails beside others is run once more alone."""
-    results = {}
-    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+    results, again, engine = {}, [], Stoppable(engine)
+    pool = ThreadPoolExecutor(max_workers=max(1, jobs))
+    try:
         running = {pool.submit(run_control, engine, image, task, settings, control): control for control in controls}
-        again = []
         for future in as_completed(running):
             control, result = running[future], future.result()
             if result["ok"] or jobs <= 1 or len(controls) == 1:
@@ -342,6 +379,11 @@ def run_controls(engine: Engine, image: str, task: Path, settings: dict, control
                 report(result)
             else:
                 again.append(control)
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        engine.stop()
+        raise
+    pool.shutdown()
     for control in again:
         result = {**run_control(engine, image, task, settings, control), "reran_alone": True}
         results[control["id"]] = result

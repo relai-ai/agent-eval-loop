@@ -385,6 +385,71 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual(tomllib.loads((second / "task.toml").read_text())["metadata"]["relai"]["id"], "second")
         self.assertEqual(self.scaffold("pr-12", "--id", "third").returncode, 2)
 
+    def test_scaffold_edits_only_its_own_toml_keys_and_leaves_nothing_after_a_failure(self):
+        self.profile()
+        self.run_screen("inventory")
+        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
+        self.assertEqual(self.scaffold("pr-12", "--verifier", str(verifier), "--id", "first").returncode, 0)
+        first = self.project.relai / "tests" / "first"
+        toml = (first / "task.toml").read_text()
+        spaced = toml.replace('name = "relai/first"', 'name="relai/first"').replace('id = "first"', 'id    = "first"')
+        self.assertNotEqual(spaced, toml)
+        (first / "task.toml").write_text(spaced)
+        self.assertEqual(self.scaffold("pr-12", "--like", str(first), "--id", "second").returncode, 0)
+        parsed = tomllib.loads((self.project.relai / "tests" / "second" / "task.toml").read_text())
+        self.assertEqual((parsed["task"]["name"], parsed["metadata"]["relai"]["id"]), ("relai/second", "second"))
+        self.assertEqual([ev["id"] for ev in parsed["metadata"]["relai"]["evaluators"]],
+                         [ev["id"] for ev in tomllib.loads(toml)["metadata"]["relai"]["evaluators"]])
+        (first / "task.toml").write_text(toml.replace('behavior = "TODO"', 'behavior = """two\nlines"""'))
+        refused = self.scaffold("pr-12", "--like", str(first), "--id", "third")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("spans several lines", refused.stderr)
+        (first / "task.toml").write_text(toml)
+        (first / "tests" / "verify.py").unlink()
+        broken = self.scaffold("pr-12", "--like", str(first), "--id", "fourth")
+        self.assertEqual(broken.returncode, 2)
+        self.assertNotIn("Traceback", broken.stderr)
+        self.assertEqual(sorted(path.name for path in (self.project.relai / "tests").iterdir()), ["first", "second"])
+
+    def test_scaffold_writes_a_several_line_install_as_one_instruction(self):
+        self.profile()
+        path = self.project.relai / "repos" / "calc" / "profile.toml"
+        path.write_text(path.read_text().replace('install = "touch installed.marker"',
+                                                 'install = """touch a.marker\ntouch b.marker"""'))
+        self.run_screen("inventory")
+        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
+        self.assertEqual(self.scaffold("pr-12", "--verifier", str(verifier)).returncode, 0)
+        docker = (self.project.relai / "tests" / "calc--pr-12" / "environment" / "Dockerfile").read_text()
+        self.assertIn('RUN ["bash", "-lc", "touch a.marker\\ntouch b.marker"]', docker)
+        self.assertNotIn("\ntouch b.marker", docker)
+
+    @unittest.skipUnless(have_pytest(), "pytest is not installed")
+    def test_replay_from_an_image_installed_at_a_later_commit_keeps_the_fixes_files(self):
+        self.profile('install_files = ["calc.py.lock"]')
+        self.run_screen("inventory")
+        git_dir = self.repo_profile.source_repo(self.project.relai, "calc")
+        profile, _ = self.repo_profile.load_profile(self.project.relai, "calc")
+        repo = self.src["repo"]
+        (repo / "later_only.py").write_text("x = 1\n")
+        sh(repo, "git", "add", "-A")
+        sh(repo, "git", "commit", "-q", "-m", "later file")
+        later = sh(repo, "git", "rev-parse", "HEAD").strip()
+        git_dir = self.repo_profile.source_repo(self.project.relai, "calc")
+        self.repo_profile.installed(self.engine, self.project.relai, "calc", profile, git_dir, later)
+        self.engine.networks.clear()
+        seen = {}
+        real_run = self.engine.run
+
+        def run(name, script, user="root", workdir=None, timeout=None):
+            if timeout is not None:
+                seen[len(seen)] = sorted(path.name for path in self.workspace.iterdir())
+            return real_run(name, script, user=user, workdir=workdir, timeout=timeout)
+        self.engine.run = run
+        args = Namespace(key="calc", id="pr-12", attempt=None, engine=None)
+        self.assertEqual(self.screen.replay(args, self.project.relai), 0)
+        self.assertEqual(self.engine.networks, [False, False])
+        self.assertTrue(all("later_only.py" not in names and "tests" in names for names in seen.values()), seen)
+
     def test_replay_needs_a_profile_with_a_replay_command(self):
         self.run_screen("inventory")
         ran = self.run_screen("replay", "pr-12")

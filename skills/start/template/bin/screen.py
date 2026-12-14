@@ -253,6 +253,21 @@ def variant_tree(git_dir: Path, candidate: dict, rev: str | None, dest: Path, gl
     return problem
 
 
+def is_file(path: Path) -> bool:
+    return path.is_symlink() or path.is_file()
+
+
+def remove_from(engine, name: str, workspace: str, paths: list[str], with_empty_parents: bool = False) -> None:
+    """Delete these workspace paths in the container; with_empty_parents also drops folders that leaves empty,
+    so a path that was a folder can become a file."""
+    for first in range(0, len(paths), 300):
+        quoted = " ".join(shlex.quote(path) for path in paths[first:first + 300])
+        script = f"cd {shlex.quote(workspace)} && rm -rf -- {quoted}"
+        if with_empty_parents:
+            script += f'; for path in {quoted}; do rmdir -p -- "$(dirname -- "$path")" 2>/dev/null; done; true'
+        engine.run(name, script)
+
+
 def removed_paths(tree: Path) -> list[str]:
     status = git("status", "--porcelain", "--no-renames", "-z", cwd=tree).split("\0")
     return [entry[3:] for entry in status if "D" in entry[:2]]
@@ -289,9 +304,8 @@ def replay(args, relai_dir: Path) -> int:
         image, image_commit, install = installed(engine, relai_dir, args.key, profile, git_dir, candidate["start"])
         if install.get("reused_from"):
             print(f"install: reused the image installed {install['reused_from']}", flush=True)
-        stale = [] if image_commit == candidate["start"] else [
-            path for path in git("diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", image_commit,
-                                 candidate["start"], cwd=git_dir).split("\0") if path]
+        tracked = [] if image_commit == candidate["start"] else [
+            path for path in git("ls-tree", "-r", "--name-only", "-z", image_commit, cwd=git_dir).split("\0") if path]
         for label, rev in variants:
             tree = scratch / label
             problem = variant_tree(git_dir, candidate, rev, tree, profile["test_globs"])
@@ -303,10 +317,10 @@ def replay(args, relai_dir: Path) -> int:
                 name = engine.start(image, env=profile["env"])
                 try:
                     began = time.monotonic()
+                    remove_from(engine, name, workspace, [path for path in tracked if not is_file(tree / path)],
+                                with_empty_parents=True)
                     engine.copy(name, tree, workspace)
-                    gone = [shlex.quote(path) for path in stale + removed_paths(tree)]
-                    for first in range(0, len(gone), 500):
-                        engine.run(name, f"cd {shlex.quote(workspace)} && rm -f -- {' '.join(gone[first:first + 500])}")
+                    remove_from(engine, name, workspace, removed_paths(tree))
                     engine.run(name, f"chown -R {shlex.quote(user)} {shlex.quote(workspace)}")
                     ran = time.monotonic()
                     code, output = engine.run(name, command, user=user, workdir=workspace, timeout=limit)

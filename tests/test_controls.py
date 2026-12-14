@@ -262,6 +262,51 @@ class ControlsTest(unittest.TestCase):
         self.assertTrue(all(r.get("key") for r in record["controls"]))
 
 
+    def test_a_failed_container_start_fails_one_control_and_stopping_removes_live_containers(self):
+        module = load_controls()
+
+        class FakeEngine(module.Engine):
+            def __init__(self):
+                super().__init__("fake")
+                self.started, self.removed = [], []
+
+            def start(self, image, cpus=None, memory_mb=None, network=False, env=None):
+                if image == "broken":
+                    raise RuntimeError("starting a container failed: no space")
+                self.started.append(f"c{len(self.started)}")
+                return self.started[-1]
+
+            def remove(self, name):
+                self.removed.append(name)
+        settings = {"workspace": "/app", "agent_user": "root", "cpus": None, "memory_mb": None}
+        result = module.run_control(FakeEngine(), "broken", self.task, settings, {"id": "start", "expect": {}})
+        self.assertEqual((result["ok"], result["detail"]), (False, "starting a container failed: no space"))
+        engine = FakeEngine()
+        stoppable = module.Stoppable(engine)
+        first, second = stoppable.start("image"), stoppable.start("image")
+        stoppable.remove(first)
+        stoppable.stop()
+        self.assertEqual(engine.removed, [first, second])
+        with self.assertRaises(RuntimeError):
+            stoppable.start("image")
+
+    def test_a_control_key_follows_the_patch_the_environment_and_the_expectation(self):
+        self.standard()
+        module = load_controls()
+        settings, controls = module.plan(self.task)
+        before = module.control_keys(self.task, settings, controls)
+        patch = self.task / "controls" / "regression.patch"
+        patch.write_text(patch.read_text() + "\n")
+        after_patch = module.control_keys(self.task, settings, controls)
+        self.assertEqual([c for c in before if before[c] != after_patch[c]], ["regression"])
+        (self.task / "environment" / "Dockerfile").write_text(
+            (self.task / "environment" / "Dockerfile").read_text() + "\nRUN true\n")
+        after_env = module.control_keys(self.task, settings, controls)
+        self.assertTrue(all(after_env[c] != after_patch[c] for c in before))
+        controls[0] = {**controls[0], "expect": {"other": 1.0}}
+        self.assertNotEqual(module.control_keys(self.task, settings, controls)["start"], after_env["start"])
+
+
 class ControlsGateTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="relai-gate-"))

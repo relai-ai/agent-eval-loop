@@ -45,6 +45,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -54,8 +55,6 @@ from screen import PATCH_OPTIONS, find, record
 
 TASK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 PER_TASK_PARAMS = ("hidden_tests", "start_commit", "protected_manifest")
-CODING_KEYS = ("origin", "start_commit", "fix_commit", "fix_date", "profile")
-SHARED_FROM_LIKE = ("tests/coding_checks.py", "tests/test.sh", "tests/verify.py")
 LEFT = [
     "instruction.md: the developer's request (task-format.md, step 4)",
     "task.toml: [metadata.relai].behavior, and each evaluator's criterion for this task",
@@ -109,7 +108,7 @@ def dockerfile(relai_dir: Path, key: str, profile: dict, candidate: dict, blobs:
               f"WORKDIR {workspace}", *([f"USER {user}"] if user != "root" else []),
               f'RUN test "$(git rev-parse HEAD)" = {candidate["start"]}']
     if profile.get("install"):
-        lines.append(f"RUN {profile['install']}")
+        lines.append("RUN " + json.dumps(["bash", "-lc", profile["install"]]))
     lines.append(f"RUN git cat-file -e {candidate['start']}")
     lines += [f"RUN ! git cat-file -e {object_id}" for object_id in [candidate["fix"], *blobs]]
     lines += ["USER root"] if user != "root" else []
@@ -117,20 +116,44 @@ def dockerfile(relai_dir: Path, key: str, profile: dict, candidate: dict, blobs:
 
 
 def set_keys(text: str, values: dict) -> str:
-    """Replace the first `key = ...` line of each key in a TOML text; add missing coding keys to its table."""
-    for name, value in values.items():
-        line = f"{name} = {json.dumps(value)}"
-        text, count = re.subn(rf"(?m)^{re.escape(name)} = .*$", lambda match: line, text, count=1)
-        if not count and name in CODING_KEYS:
-            text = text.replace("[metadata.relai.coding]\n", f"[metadata.relai.coding]\n{line}\n", 1)
-    return text
+    """Set `key = value` lines in a TOML text. `values` maps a table name to its keys; a key the table lacks
+    is added under the table's header. Raises when a value spans lines or the result does not hold the values."""
+    lines, table, seen = text.splitlines(), "", set()
+    for index, line in enumerate(lines):
+        header = re.match(r"^\s*\[+\s*([^\]]+?)\s*\]+\s*(#.*)?$", line)
+        if header:
+            table = header.group(1)
+            continue
+        key = re.match(r"^\s*([A-Za-z0-9_-]+)\s*=", line)
+        if key and key.group(1) in values.get(table, {}) and (table, key.group(1)) not in seen:
+            if line.count('"""') == 1 or line.count("'''") == 1:
+                raise RuntimeError(f"task.toml's {key.group(1)} spans several lines; write it on one line")
+            lines[index] = f"{key.group(1)} = {json.dumps(values[table][key.group(1)])}"
+            seen.add((table, key.group(1)))
+    for table, keys in values.items():
+        missing = [f"{name} = {json.dumps(value)}" for name, value in keys.items() if (table, name) not in seen]
+        if missing:
+            at = next((i for i, line in enumerate(lines) if re.match(rf"^\s*\[\s*{re.escape(table)}\s*\]", line)), None)
+            if at is None:
+                raise RuntimeError(f"task.toml has no [{table}] table")
+            lines[at + 1:at + 1] = missing
+    result = "\n".join(lines) + "\n"
+    parsed = tomllib.loads(result)
+    for table, keys in values.items():
+        node = parsed
+        for part in table.split("."):
+            node = node[part]
+        if any(node.get(name) != value for name, value in keys.items()):
+            raise RuntimeError(f"could not set [{table}] in task.toml")
+    return result
 
 
-def minimal_task_toml(with_suite: bool) -> str:
+def minimal_task_toml(with_suite: bool, user: str) -> str:
     def evaluator(evaluator_id: str) -> str:
         return (f'\n[[metadata.relai.evaluators]]\nid = "{evaluator_id}"\ntype = "code"\nmethod = "exact"\n'
                 'criterion = "TODO"\nmin_score = 0.0\nmax_score = 1.0\n')
-    return ('[task]\nname = "TODO"\n\n[agent]\ntimeout_sec = 2400\nnetwork_mode = "no-network"\n\n[verifier]\n'
+    return ('[task]\nname = "TODO"\n\n[agent]\ntimeout_sec = 2400\nnetwork_mode = "no-network"\n'
+            + (f"user = {json.dumps(user)}\n" if user != "root" else "") + '\n[verifier]\n'
             'timeout_sec = 1800\n\n[metadata.relai]\nid = "TODO"\nbehavior = "TODO"\ncovers = []\n'
             'split = "development"\nprohibition = false\nagent_neutral = true\n\n[metadata.relai.coding]\n'
             'source = "pr"\nrequest = "verbatim"\nrepo = "TODO"\nworkspace = "TODO"\nprimary = "fixes-the-bug"\n'
@@ -153,9 +176,9 @@ def main() -> int:
     task_id = args.id or f"{args.key}--{args.candidate}"
     if not TASK_ID_RE.match(task_id):
         fail(f"{task_id!r} is not a task id (lowercase letters, digits, dots, dashes, underscores)")
-    task = relai_dir / "tests" / task_id
-    if task.exists():
-        fail(f"{task} already exists; scaffold.py writes only a new task")
+    final = relai_dir / "tests" / task_id
+    if final.exists():
+        fail(f"{final} already exists; scaffold.py writes only a new task")
     like = Path(args.like).resolve() if args.like else None
     verifier = like / "tests" if like else Path(args.verifier).resolve() if args.verifier else None
     if verifier is None or not (verifier / "coding_checks.py").is_file() or not (verifier / "test.sh").is_file():
@@ -171,6 +194,8 @@ def main() -> int:
              and is_test_path(path, profile["replay_globs"])]
     if not tests or not profile.get("replay"):
         fail("the profile needs a replay command, and the candidate a test file its replay_globs match")
+    (relai_dir / "tests").mkdir(parents=True, exist_ok=True)
+    task = Path(tempfile.mkdtemp(prefix=f".{task_id}-", dir=relai_dir / "tests"))
     try:
         git_dir = source_repo(relai_dir, args.key, fetch=False)
         scratch = bundle(git_dir, candidate["start"], task / "environment" / "repo.bundle")
@@ -181,7 +206,7 @@ def main() -> int:
                                 *candidate["sources"]], cwd=git_dir, capture_output=True)
         if patch.returncode != 0:
             raise RuntimeError(f"git diff failed: {patch.stderr.decode(errors='replace').strip()[-400:]}")
-        (task / "solution").mkdir(parents=True)
+        (task / "solution").mkdir(parents=True, exist_ok=True)
         (task / "solution" / "fix.patch").write_bytes(patch.stdout)
         write(task / "solution" / "solve.sh", "#!/bin/bash\nset -euo pipefail\n"
               f"cd {shlex.quote(profile['workspace'])}\n"
@@ -191,61 +216,67 @@ def main() -> int:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(subprocess.run(["git", "show", f"{candidate['fix']}:{path}"], cwd=git_dir,
                                               capture_output=True, check=True).stdout)
-    except (RuntimeError, subprocess.CalledProcessError) as exc:
+        for name in ("coding_checks.py", "test.sh"):
+            shutil.copy2(verifier / name, task / "tests" / name)
+        suite = (profile["commands"].get("test") or {})
+        if like:
+            params = {name: value for name, value in load_json(like / "tests" / "params.json").items()
+                      if name not in PER_TASK_PARAMS}
+            shutil.copy2(like / "tests" / "verify.py", task / "tests" / "verify.py")
+            if (like / "tests" / "judges").is_dir():
+                shutil.copytree(like / "tests" / "judges", task / "tests" / "judges")
+            toml = (like / "task.toml").read_text(encoding="utf-8")
+            first = (load_json(like / "controls" / "controls.json").get("first_command")
+                     if (like / "controls" / "controls.json").is_file() else None)
+        else:
+            params = {"protected": list(profile["test_globs"]), "new_files_ok": list(profile["test_globs"])}
+            calls = ['task.protected_untouched("tests-untouched")', 'task.hidden_tests("fixes-the-bug")']
+            if suite:
+                params["suite"] = {"command": suite["command"], "timeout_sec": suite["timeout_sec"]}
+                calls.append('task.suite("no-regressions")')
+            write(task / "tests" / "verify.py", "from coding_checks import Task\n\ntask = Task()\n"
+                  + "\n".join(calls) + "\ntask.write()\n")
+            toml = minimal_task_toml(bool(suite), profile["user"])
+            first = {"command": suite["command"], "timeout_sec": suite["timeout_sec"]} if suite else None
+        params.update({"workspace": profile["workspace"], "start_commit": candidate["start"], "hidden_tests": {
+            "files": {f"hidden/{path}": path for path in tests},
+            "command": profile["replay"].replace("{tests}", " ".join(shlex.quote(path) for path in tests)),
+            "timeout_sec": profile["replay_timeout_sec"]}})
+        missing = [path for path in tests if not is_test_path(path, params.get("protected") or [])]
+        params["protected"] = list(params.get("protected") or []) + missing
+        write(task / "tests" / "params.json", json.dumps(params, indent=1) + "\n")
+        protected = subprocess.run([sys.executable, str(task / "tests" / "coding_checks.py"), "protect", str(git_dir),
+                                    candidate["start"], str(task)], capture_output=True, text=True)
+        toml = set_keys(toml, {"task": {"name": f"relai/{task_id}"},
+                               "metadata.relai": {"id": task_id, "behavior": "TODO", "covers": []},
+                               "metadata.relai.coding": {
+                                   "repo": args.key, "workspace": profile["workspace"],
+                                   "origin": candidate.get("ref") or candidate["id"], "start_commit": candidate["start"],
+                                   "fix_commit": candidate["fix"], "fix_date": candidate["fix_date"][:10],
+                                   "profile": profile_digest(relai_dir, args.key)}})
+        write(task / "task.toml", toml)
+        write(task / "controls" / "controls.json",
+              json.dumps({**({"first_command": first} if first else {}), "controls": []}, indent=1) + "\n")
+        left = LEFT + (["task.toml: split, limits and evaluators are copied from the --like task; check each"]
+                       if like else []) + ([f"tests/protected/: `coding_checks.py protect` failed: {protected.stderr.strip()[-300:]}"]
+                       if protected.returncode != 0 else [])
+        todo = "\n".join(f"- {item}" for item in left)
+        rows = "".join(f"| {case['behavior']} | {case['determined_by']} | {case['evidence']} | "
+                       f"{case['resolution'] or ''} |\n" for case in candidate["cases"])
+        cases = ("\n## Where each graded behavior is determined\n\nFrom `screen.py case`, recorded in "
+                 f"`records/eval/screening/{args.key}.json`.\n\n| Behavior | Determined by | Evidence | Resolution |\n"
+                 f"| --- | --- | --- | --- |\n{rows}") if candidate["cases"] else ""
+        write(task / "instruction.md", "TODO: the developer's request.\n")
+        write(task / "README.md", f"# {task_id}\n\nWritten by `scaffold.py` from candidate `{candidate['id']}` of "
+              f"`{args.key}`" + (f", sharing files with `{like.name}`" if like else "") + f".\n\nLeft to write:\n\n{todo}\n{cases}")
+        task.rename(final)
+        with record(relai_dir, args.key) as data:
+            find(data, args.candidate)["task"] = task_id
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        fail(f"{exc}; wrote nothing")
+    finally:
         shutil.rmtree(task, ignore_errors=True)
-        fail(str(exc))
-    for name in ("coding_checks.py", "test.sh"):
-        shutil.copy2(verifier / name, task / "tests" / name)
-    suite = (profile["commands"].get("test") or {})
-    if like:
-        params = {name: value for name, value in load_json(like / "tests" / "params.json").items()
-                  if name not in PER_TASK_PARAMS}
-        shutil.copy2(like / "tests" / "verify.py", task / "tests" / "verify.py")
-        if (like / "tests" / "judges").is_dir():
-            shutil.copytree(like / "tests" / "judges", task / "tests" / "judges")
-        toml = (like / "task.toml").read_text(encoding="utf-8")
-        first = (load_json(like / "controls" / "controls.json").get("first_command")
-                 if (like / "controls" / "controls.json").is_file() else None)
-    else:
-        params = {"protected": list(profile["test_globs"]), "new_files_ok": list(profile["test_globs"])}
-        calls = ['task.protected_untouched("tests-untouched")', 'task.hidden_tests("fixes-the-bug")']
-        if suite:
-            params["suite"] = {"command": suite["command"], "timeout_sec": suite["timeout_sec"]}
-            calls.append('task.suite("no-regressions")')
-        write(task / "tests" / "verify.py", "from coding_checks import Task\n\ntask = Task()\n"
-              + "\n".join(calls) + "\ntask.write()\n")
-        toml = set_keys(minimal_task_toml(bool(suite)), {"repo": args.key, "workspace": profile["workspace"]})
-        first = {"command": suite["command"], "timeout_sec": suite["timeout_sec"]} if suite else None
-    params.update({"workspace": profile["workspace"], "start_commit": candidate["start"], "hidden_tests": {
-        "files": {f"hidden/{path}": path for path in tests},
-        "command": profile["replay"].replace("{tests}", " ".join(shlex.quote(path) for path in tests)),
-        "timeout_sec": profile["replay_timeout_sec"]}})
-    missing = [path for path in tests if not is_test_path(path, params.get("protected") or [])]
-    params["protected"] = list(params.get("protected") or []) + missing
-    write(task / "tests" / "params.json", json.dumps(params, indent=1) + "\n")
-    protected = subprocess.run([sys.executable, str(task / "tests" / "coding_checks.py"), "protect", str(git_dir),
-                                candidate["start"], str(task)], capture_output=True, text=True)
-    toml = set_keys(toml, {"name": f"relai/{task_id}", "id": task_id, "behavior": "TODO",
-                           "origin": candidate.get("ref") or candidate["id"], "start_commit": candidate["start"],
-                           "fix_commit": candidate["fix"], "fix_date": candidate["fix_date"][:10],
-                           "profile": profile_digest(relai_dir, args.key)})
-    write(task / "task.toml", toml)
-    write(task / "controls" / "controls.json",
-          json.dumps({**({"first_command": first} if first else {}), "controls": []}, indent=1) + "\n")
-    left = LEFT + ([f"tests/protected/: `coding_checks.py protect` failed: {protected.stderr.strip()[-300:]}"]
-                   if protected.returncode != 0 else [])
-    todo = "\n".join(f"- {item}" for item in left)
-    rows = "".join(f"| {case['behavior']} | {case['determined_by']} | {case['evidence']} | "
-                   f"{case['resolution'] or ''} |\n" for case in candidate["cases"])
-    cases = ("\n## Where each graded behavior is determined\n\nFrom `screen.py case`, recorded in "
-             f"`records/eval/screening/{args.key}.json`.\n\n| Behavior | Determined by | Evidence | Resolution |\n"
-             f"| --- | --- | --- | --- |\n{rows}") if candidate["cases"] else ""
-    write(task / "instruction.md", "TODO: the developer's request.\n")
-    write(task / "README.md", f"# {task_id}\n\nWritten by `scaffold.py` from candidate `{candidate['id']}` of "
-          f"`{args.key}`" + (f", sharing files with `{like.name}`" if like else "") + f".\n\nLeft to write:\n\n{todo}\n{cases}")
-    with record(relai_dir, args.key) as data:
-        find(data, args.candidate)["task"] = task_id
-    print(f"wrote {task}" + (f", sharing files with {like.name}" if like else ""))
+    print(f"wrote {final}" + (f", sharing files with {like.name}" if like else ""))
     print("left to write:\n" + "\n".join(f"  {item}" for item in left))
     return 1 if protected.returncode != 0 else 0
 

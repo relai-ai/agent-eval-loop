@@ -32,8 +32,8 @@ a crash, remove `relai-controls-*` containers by hand), and calls no model.
 The installed image is kept so the same install is not repeated: screen.py replay starts from it when the
 profile's image, [env], install, workspace and user are unchanged and the commit is the same. When the
 profile lists install_files (the files install reads, such as a lockfile and its manifest), an image is
-reused for any commit where those files are identical, and replay removes the files the image's commit
-tracks that the replayed commit does not. This check always installs again. At most 3 images are kept per
+reused for any commit where those files are identical, and replay first removes from the workspace every
+file the image's commit tracks that the replayed tree does not hold. This check always installs again. At most 3 images are kept per
 repository, listed in relai/work/screening/<key>/prepared.json; --clean removes them. Install and the
 commands are the repository's own code: they run only inside the container.
 """
