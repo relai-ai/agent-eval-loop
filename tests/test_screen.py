@@ -68,6 +68,11 @@ class FakeEngine:
     def remove(self, name):
         pass
 
+    base_id = "sha256:one"
+
+    def image_id(self, tag):
+        return self.base_id
+
     def has_image(self, tag):
         return (self.store / tag.replace(":", "_")).is_dir() and tag not in self.removed_images
 
@@ -187,6 +192,11 @@ class ScreeningTest(unittest.TestCase):
                            (self.project.relai / "repos" / "calc" / "profile.toml").read_text()
                            .replace("touch installed.marker", "touch installed.marker other.marker"))
         self.engine.networks.clear()
+        self.assertEqual(self.screen.replay(Namespace(key="calc", id="pr-12", attempt=None, engine=None),
+                                            self.project.relai), 0)
+        self.assertEqual(self.engine.networks, [True, False, False])
+        self.engine.networks.clear()
+        self.engine.base_id = "sha256:two"
         self.assertEqual(self.screen.replay(Namespace(key="calc", id="pr-12", attempt=None, engine=None),
                                             self.project.relai), 0)
         self.assertEqual(self.engine.networks, [True, False, False])

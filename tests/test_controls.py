@@ -215,7 +215,7 @@ class ControlsTest(unittest.TestCase):
     def test_an_unchanged_passing_control_is_reused_and_a_changed_one_runs_again(self):
         self.standard()
         module = load_controls()
-        ran = []
+        ran, removed = [], []
 
         class FakeEngine(module.Engine):
             def __init__(self):
@@ -226,6 +226,12 @@ class ControlsTest(unittest.TestCase):
 
             def call(self, *args, timeout=None):
                 return 0, "8 17179869184"
+
+            def tags(self, repository):
+                return [f"{repository}:old", f"{repository}:older"]
+
+            def remove_image(self, tag):
+                removed.append(tag)
 
         def run_control(engine, image, task, settings, control):
             ran.append(control["id"])
@@ -256,6 +262,16 @@ class ControlsTest(unittest.TestCase):
         _, fourth, _ = run()
         self.assertEqual(fourth, [c for c in everything if c != "first-command"])
         self.assertEqual(run("--fresh")[1], everything)
+        self.assertEqual(len(set(removed)), 2)
+        self.assertEqual(run("--only", "start", "--fresh")[1], ["start"])
+        kept = json.loads(module.controls_record(self.project.relai, module.test_key(self.task, self.project.relai))
+                          .read_text())
+        self.assertTrue(kept["partial"])
+        self.assertEqual(sorted(r["id"] for r in kept["controls"]), [c for c in everything if c != "regression"])
+        self.assertEqual(run()[1], ["regression"])
+        removed.clear()
+        self.assertEqual(run("--clean")[0], 0)
+        self.assertEqual(len(removed), 2)
         record = json.loads(module.controls_record(self.project.relai, module.test_key(self.task, self.project.relai))
                             .read_text())
         self.assertEqual(record["digest"], module.dir_digest(self.task))

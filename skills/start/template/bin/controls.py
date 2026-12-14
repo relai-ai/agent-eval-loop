@@ -4,6 +4,7 @@
 Usage:
   python3 relai/bin/controls.py relai/tests/<id> [--engine docker|podman] [--only ID[,ID...]] [--plan]
           [--jobs N] [--fresh]
+  python3 relai/bin/controls.py relai/tests/<id> --clean
 
 Each control starts a new container from the image of the task's environment/ with no network and the
 task's CPUs and memory, changes the workspace, runs tests/test.sh as the verifier does, and compares
@@ -45,8 +46,10 @@ runs every control.
 
 --plan prints each control and the shell commands it runs, and runs nothing. Otherwise it writes
 relai/work/controls/<test key>.json with the task's digest and every control's scores and verdict, which
-freeze.py --require-controls reads, and exits 1 when a control fails. It needs a docker- or
-podman-compatible container engine, removes its containers, and calls no model.
+freeze.py --require-controls reads, and exits 1 when a control fails. A run with --only keeps the other
+controls' earlier passes in the record, so the next full run can reuse them. It needs a docker- or
+podman-compatible container engine, removes its containers, and calls no model. It keeps the task's image
+for the next run and removes the task's images built from an older environment/; --clean removes them all.
 """
 
 from __future__ import annotations
@@ -132,6 +135,20 @@ class Engine:
 
     def has_image(self, tag: str) -> bool:
         return self.call("image", "inspect", tag)[0] == 0
+
+    def image_id(self, tag: str) -> str:
+        """The content id of an image, pulling it first when it is not here yet."""
+        code, out = self.call("image", "inspect", "--format", "{{.Id}}", tag)
+        if code != 0:
+            self.call("pull", tag)
+            code, out = self.call("image", "inspect", "--format", "{{.Id}}", tag)
+        if code != 0:
+            raise RuntimeError(f"the image {tag} is not available: {out.strip()[-300:]}")
+        return out.strip()
+
+    def tags(self, repository: str) -> list[str]:
+        code, out = self.call("images", "--format", "{{.Repository}}:{{.Tag}}", repository)
+        return [line.strip() for line in out.splitlines() if line.strip()] if code == 0 else []
 
     def remove_image(self, tag: str) -> None:
         self.call("rmi", "-f", tag)
@@ -400,16 +417,25 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, help="controls to run at once (default: what the engine's CPUs and "
                                                  "memory hold, at most 8)")
     parser.add_argument("--fresh", action="store_true", help="run every control, reusing no earlier result")
+    parser.add_argument("--clean", action="store_true", help="remove this task's controls images; run nothing")
     parser.add_argument("--relai-dir")
     args = parser.parse_args()
     task = Path(args.task).resolve()
     relai_dir = relai_root(args.relai_dir)
     if not (task / "task.toml").is_file() or not (task / "tests" / "params.json").is_file():
         parser.error(f"{task} is not an agent-neutral coding task (needs task.toml and tests/params.json)")
-    settings, controls = plan(task)
+    if args.clean:
+        engine = find_engine(args.engine)
+        tags = engine.tags(f"relai-controls-{task.name}")
+        for tag in tags:
+            engine.remove_image(tag)
+        print(f"removed {len(tags)} image(s) of {task.name}")
+        return 0
+    settings, planned = plan(task)
+    controls = planned
     if args.only:
         wanted = set(args.only.split(","))
-        controls = [c for c in controls if c["id"] in wanted or c["id"].split("/")[0] in wanted]
+        controls = [c for c in planned if c["id"] in wanted or c["id"].split("/")[0] in wanted]
     if args.plan:
         for control in controls:
             steps = (["solution/solve.sh"] if control.get("solve") else []) + \
@@ -428,9 +454,9 @@ def main() -> int:
     key = test_key(task, relai_dir)
     out = controls_record(relai_dir, key)
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    keys = control_keys(task, settings, controls)
+    keys = control_keys(task, settings, planned)
     earlier, before = {}, {}
-    if out.is_file() and not args.fresh:
+    if out.is_file():
         try:
             before = json.loads(out.read_text(encoding="utf-8"))
             earlier = {r["id"]: {**r, "reused": True, "ran_at": r.get("ran_at") or before.get("at")}
@@ -438,6 +464,9 @@ def main() -> int:
                        if r.get("ok") and r.get("key") and r.get("key") == keys.get(r.get("id"))}
         except (ValueError, AttributeError, TypeError, KeyError):
             earlier, before = {}, {}
+    if args.fresh:
+        earlier = {control_id: result for control_id, result in earlier.items()
+                   if control_id not in {c["id"] for c in controls}}
 
     def report(result: dict) -> None:
         note = f"reused from {result['ran_at']}" if result.get("reused") else f"{result['seconds']} s"
@@ -452,11 +481,16 @@ def main() -> int:
     if to_run:
         engine = find_engine(args.engine)
         engine.build(task / "environment", image)
+        for tag in engine.tags(f"relai-controls-{task.name}"):
+            if tag != image:
+                engine.remove_image(tag)
         jobs = args.jobs if args.jobs and args.jobs > 0 else default_jobs(engine, settings)
         ran = run_controls(engine, image, task, settings, to_run, jobs, report)
     results = [{**(earlier.get(c["id"]) or ran[c["id"]]), "key": keys[c["id"]]} for c in controls]
+    chosen = {c["id"] for c in controls}
+    carried = [earlier[c["id"]] for c in planned if c["id"] not in chosen and c["id"] in earlier]
     record = {"task": key, "digest": digest, "at": at, "engine": engine.cli if engine else before.get("engine"),
-              "partial": bool(args.only), "ok": all(r["ok"] for r in results), "controls": results}
+              "partial": bool(args.only), "ok": all(r["ok"] for r in results), "controls": results + carried}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     failed = [r["id"] for r in results if not r["ok"]]

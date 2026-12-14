@@ -30,7 +30,8 @@ podman-compatible container engine, removes its containers (also on Ctrl-C or SI
 a crash, remove `relai-controls-*` containers by hand), and calls no model.
 
 The installed image is kept so the same install is not repeated: screen.py replay starts from it when the
-profile's image, [env], install, workspace and user are unchanged and the commit is the same. When the
+profile's base image (by content, so a tag that moved counts as changed; for a profile Dockerfile, the
+files beside it), [env], install, workspace and user are unchanged and the commit is the same. When the
 profile lists install_files (the files install reads, such as a lockfile and its manifest), an image is
 reused for any commit where those files are identical, and replay first removes from the workspace every
 file the image's commit tracks that the replayed tree does not hold. This check always installs again. At most 3 images are kept per
@@ -54,7 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import REPO_KEY_RE, evals_config, exit_on_sigterm, fail, load_json, load_profile, profile_digest, profile_dir, relai_root, repo_root
+from _common import REPO_KEY_RE, dir_digest, evals_config, exit_on_sigterm, fail, load_json, load_profile, profile_digest, profile_dir, relai_root, repo_root
 from controls import Engine, find_engine
 
 INSTALL_TIMEOUT = 3600
@@ -131,11 +132,12 @@ def prepared_path(relai_dir: Path, key: str) -> Path:
     return relai_dir / "work" / "screening" / key / "prepared.json"
 
 
-def install_key(relai_dir: Path, key: str, profile: dict, git_dir: Path, commit: str) -> str:
-    """What an installed image depends on: the profile's image, env, install, workspace and user, and either
-    the commit or, with install_files, those files' contents at the commit."""
-    built_from = (profile_dir(relai_dir, key) / profile["dockerfile"]).read_text(encoding="utf-8") \
-        if profile.get("dockerfile") else profile["image"]
+def install_key(engine: Engine, relai_dir: Path, key: str, profile: dict, git_dir: Path, commit: str) -> str:
+    """What an installed image depends on: the base image's content id (or, for a profile Dockerfile, every
+    file beside it except profile.toml), env, install, workspace and user, and either the commit or, with
+    install_files, those files' contents at the commit."""
+    built_from = dir_digest(profile_dir(relai_dir, key), frozenset({"profile.toml"})) \
+        if profile.get("dockerfile") else engine.image_id(profile["image"])
     files = [subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{commit}:{path}"], cwd=git_dir,
                             capture_output=True, text=True).stdout.strip() for path in profile["install_files"]]
     reads = [built_from, profile["env"], profile["install"], profile["workspace"], profile["user"],
@@ -147,7 +149,7 @@ def installed(engine: Engine, relai_dir: Path, key: str, profile: dict, git_dir:
               fresh: bool = False) -> tuple[str, str, dict]:
     """An installed image for this commit, the commit it was installed at, and what install reported. A kept
     image is reused while what it depends on is unchanged; at most KEPT_IMAGES are kept per repository."""
-    path, wanted = prepared_path(relai_dir, key), install_key(relai_dir, key, profile, git_dir, commit)
+    path, wanted = prepared_path(relai_dir, key), install_key(engine, relai_dir, key, profile, git_dir, commit)
     path.parent.mkdir(parents=True, exist_ok=True)
     import fcntl
     with open(path.parent / "prepared.lock", "w") as lock:
