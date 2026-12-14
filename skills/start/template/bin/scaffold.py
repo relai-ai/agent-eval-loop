@@ -2,12 +2,13 @@
 """Write the files of a coding task that follow from a screened candidate and its repository profile.
 
 Usage:
-  python3 relai/bin/scaffold.py <repo key> <candidate id> (--like relai/tests/<task> | --verifier DIR)
+  python3 relai/bin/scaffold.py <repo key> <candidate id> [<candidate id> ...]
+          (--like relai/tests/<task> | --verifier DIR)
           [--id TASK_ID]
 
 It reads the candidate from relai/records/eval/screening/<key>.json (screen.py) and the profile from
 relai/repos/<key>/profile.toml, and writes relai/tests/<task id>/ (default id: <key>--<candidate id>), which
-must not exist yet:
+must not exist yet. Given several candidates, it writes one task for each and goes on past one it cannot write:
 
   environment/repo.bundle   the start commit and its ancestors, as refs/heads/main.
   environment/Dockerfile    the profile's image (or its Dockerfile), [env], the clone, the HEAD check, the
@@ -161,39 +162,25 @@ def minimal_task_toml(with_suite: bool, user: str) -> str:
             + (evaluator("no-regressions") if with_suite else ""))
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("key", help="a key of [coding_evals].repos")
-    parser.add_argument("candidate", help="a candidate id in the screening record")
-    parser.add_argument("--like", help="a validated task from the same repository to copy shared files from")
-    parser.add_argument("--verifier", help="the folder holding coding_checks.py and test.sh, when --like is absent")
-    parser.add_argument("--id", help="the new task's id (default: <key>--<candidate id>)")
-    parser.add_argument("--relai-dir")
-    args = parser.parse_args()
-    relai_dir = relai_root(args.relai_dir)
-    if not REPO_KEY_RE.match(args.key):
-        fail(f"{args.key!r} is not a repository key")
-    task_id = args.id or f"{args.key}--{args.candidate}"
+def scaffold(relai_dir: Path, key: str, candidate_id: str, task_id: str, like: Path | None,
+             verifier: Path) -> int:
+    """Write one task; returns 1 when the protected snapshot could not be made. Raises RuntimeError and leaves
+    nothing behind when the task cannot be written."""
+    args = argparse.Namespace(key=key)
     if not TASK_ID_RE.match(task_id):
-        fail(f"{task_id!r} is not a task id (lowercase letters, digits, dots, dashes, underscores)")
+        raise RuntimeError(f"{task_id!r} is not a task id (lowercase letters, digits, dots, dashes, underscores)")
     final = relai_dir / "tests" / task_id
     if final.exists():
-        fail(f"{final} already exists; scaffold.py writes only a new task")
-    like = Path(args.like).resolve() if args.like else None
-    verifier = like / "tests" if like else Path(args.verifier).resolve() if args.verifier else None
-    if verifier is None or not (verifier / "coding_checks.py").is_file() or not (verifier / "test.sh").is_file():
-        fail("give --like <a task with tests/coding_checks.py and tests/test.sh> or --verifier <their folder>")
-    if like and not (like / "task.toml").is_file():
-        fail(f"{like} is not a task directory")
+        raise RuntimeError(f"{final} already exists; scaffold.py writes only a new task")
     profile, problems = load_profile(relai_dir, args.key)
     if problems:
-        fail("; ".join(problems))
+        raise RuntimeError("; ".join(problems))
     with record(relai_dir, args.key, write=False) as data:
-        candidate = dict(find(data, args.candidate))
+        candidate = dict(find(data, candidate_id))
     tests = [path for path in candidate["tests"] if path not in candidate["deleted_tests"]
              and is_test_path(path, profile["replay_globs"])]
     if not tests or not profile.get("replay"):
-        fail("the profile needs a replay command, and the candidate a test file its replay_globs match")
+        raise RuntimeError("the profile needs a replay command, and the candidate a test file its replay_globs match")
     (relai_dir / "tests").mkdir(parents=True, exist_ok=True)
     task = Path(tempfile.mkdtemp(prefix=f".{task_id}-", dir=relai_dir / "tests"))
     try:
@@ -271,14 +258,48 @@ def main() -> int:
               f"`{args.key}`" + (f", sharing files with `{like.name}`" if like else "") + f".\n\nLeft to write:\n\n{todo}\n{cases}")
         task.rename(final)
         with record(relai_dir, args.key) as data:
-            find(data, args.candidate)["task"] = task_id
-    except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
-        fail(f"{exc}; wrote nothing")
+            find(data, candidate_id)["task"] = task_id
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        raise RuntimeError(str(exc)) from exc
     finally:
         shutil.rmtree(task, ignore_errors=True)
     print(f"wrote {final}" + (f", sharing files with {like.name}" if like else ""))
     print("left to write:\n" + "\n".join(f"  {item}" for item in left))
     return 1 if protected.returncode != 0 else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("key", help="a key of [coding_evals].repos")
+    parser.add_argument("candidate", nargs="+", help="one or more candidate ids in the screening record")
+    parser.add_argument("--like", help="a validated task from the same repository to copy shared files from")
+    parser.add_argument("--verifier", help="the folder holding coding_checks.py and test.sh, when --like is absent")
+    parser.add_argument("--id", help="the new task's id, with one candidate (default: <key>--<candidate id>)")
+    parser.add_argument("--relai-dir")
+    args = parser.parse_args()
+    relai_dir = relai_root(args.relai_dir)
+    if not REPO_KEY_RE.match(args.key):
+        fail(f"{args.key!r} is not a repository key")
+    if args.id and len(args.candidate) > 1:
+        fail("--id names one task; give one candidate with it")
+    like = Path(args.like).resolve() if args.like else None
+    verifier = like / "tests" if like else Path(args.verifier).resolve() if args.verifier else None
+    if verifier is None or not (verifier / "coding_checks.py").is_file() or not (verifier / "test.sh").is_file():
+        fail("give --like <a task with tests/coding_checks.py and tests/test.sh> or --verifier <their folder>")
+    if like and not (like / "task.toml").is_file():
+        fail(f"{like} is not a task directory")
+    worst, refused = 0, []
+    for candidate_id in args.candidate:
+        try:
+            worst = max(worst, scaffold(relai_dir, args.key, candidate_id, args.id or f"{args.key}--{candidate_id}",
+                                        like, verifier))
+        except RuntimeError as exc:
+            refused.append(candidate_id)
+            print(f"error: {candidate_id}: {exc}; wrote nothing for it", file=sys.stderr)
+        except SystemExit as exc:
+            refused.append(candidate_id)
+            print(f"{exc}; wrote nothing for {candidate_id}", file=sys.stderr)
+    return 2 if refused else worst
 
 
 if __name__ == "__main__":

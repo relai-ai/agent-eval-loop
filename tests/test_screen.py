@@ -421,6 +421,16 @@ class ScreeningTest(unittest.TestCase):
         self.assertNotIn("Traceback", broken.stderr)
         self.assertEqual(sorted(path.name for path in (self.project.relai / "tests").iterdir()), ["first", "second"])
 
+    def test_scaffold_writes_one_task_per_candidate_and_goes_on_past_one_it_cannot_write(self):
+        self.profile()
+        self.run_screen("inventory")
+        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
+        made = self.scaffold("pr-12", "missing", "--verifier", str(verifier))
+        self.assertEqual(made.returncode, 2)
+        self.assertIn("wrote nothing for missing", made.stderr)
+        self.assertTrue((self.project.relai / "tests" / "calc--pr-12" / "task.toml").is_file())
+        self.assertEqual(self.scaffold("pr-12", "pr-12", "--verifier", str(verifier), "--id", "x").returncode, 2)
+
     def test_scaffold_writes_a_several_line_install_as_one_instruction(self):
         self.profile()
         path = self.project.relai / "repos" / "calc" / "profile.toml"

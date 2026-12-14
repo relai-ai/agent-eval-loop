@@ -306,6 +306,91 @@ class ControlsTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             stoppable.start("image")
 
+    def test_first_command_reports_left_files_and_can_take_the_profile_checks_result(self):
+        self.standard()
+        module = load_controls()
+
+        class FakeEngine(module.Engine):
+            def __init__(self):
+                super().__init__("fake")
+
+            def start(self, image, cpus=None, memory_mb=None, network=False, env=None):
+                return "c"
+
+            def run(self, name, script, user="root", workdir=None, timeout=None):
+                return (0, "?? tests/out.bin\n!! .cache/\n") if script.startswith("git status") else (1, "2 failed")
+
+            def remove(self, name):
+                pass
+        settings, controls = module.plan(self.task)
+        first = next(c for c in controls if c["id"] == "first-command")
+        result = module.run_control(FakeEngine(), "image", self.task, {**settings, "guarded": ["tests/**"]}, first)
+        self.assertTrue(result["ok"])
+        self.assertEqual((result["left"], result["left_under_protected_or_restore"]),
+                         (["tests/out.bin", ".cache/"], ["tests/out.bin"]))
+        self.assertIn("tests/out.bin", result["detail"])
+        relai = self.project.relai
+        self.assertIsNone(module.profile_proof(relai, self.task, first))
+        self.project.write("relai/repos/calc/profile.toml", 'image = "python:3.12"\n')
+        digest = module.profile_digest(relai, "calc")
+        toml = self.task / "task.toml"
+        toml.write_text(toml.read_text().replace("[metadata.relai.coding]\n",
+                                                 f'[metadata.relai.coding]\nprofile = "{digest}"\n', 1))
+        start = module.load_toml(toml)["metadata"]["relai"]["coding"]["start_commit"]
+
+        def checked(**changes):
+            record = {"profile": digest, "commit": start, "at": "2026-12-01T00:00:00+00:00", "commands": {
+                "test": {"command": first["command"], "runs": [{"exit": 1, "seconds": 3.0}]}}, **changes}
+            self.project.write("relai/work/profiles/calc.json", json.dumps(record))
+            return module.profile_proof(relai, self.task, first)
+        proof = checked()
+        self.assertEqual((proof["ok"], proof["from_profile"], proof["ran_at"]), (True, True, "2026-12-01T00:00:00+00:00"))
+        self.assertIsNone(checked(profile="0" * 12))
+        self.assertIsNone(checked(commit="f" * 40))
+        self.assertIsNone(checked(commands={"test": {"command": first["command"],
+                                                     "runs": [{"exit": None, "seconds": 60.0}]}}))
+        self.assertIsNone(checked(commands={"test": {"command": "another command",
+                                                     "runs": [{"exit": 0, "seconds": 1.0}]}}))
+        self.assertIsNone(module.profile_proof(relai, self.task, {**first, "stand_in": True}))
+
+    def test_several_tasks_run_in_one_pool_and_each_gets_its_record(self):
+        self.standard()
+        module = load_controls()
+        other = self.task.parent / "second"
+        shutil.copytree(self.task, other)
+        text = (other / "task.toml").read_text().replace(self.task.name, "second")
+        (other / "task.toml").write_text(text)
+        ran = []
+
+        class FakeEngine(module.Engine):
+            def __init__(self):
+                super().__init__("fake")
+
+            def build(self, context, tag):
+                pass
+
+            def call(self, *args, timeout=None):
+                return 0, "8 17179869184"
+
+        def run_control(engine, image, task, settings, control):
+            ran.append((task.name, control["id"]))
+            return {"id": control["id"], "ok": not (task.name == "second" and control["id"] == "start"),
+                    "detail": "x", "seconds": 0.1}
+        module.find_engine = lambda requested: FakeEngine()
+        module.run_control = run_control
+        argv = ["controls.py", str(self.task), str(other), "--relai-dir", str(self.project.relai), "--only",
+                "start,reference"]
+        with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(module.main(), 1)
+        self.assertEqual(sorted(set(ran)), sorted((name, control) for name in (self.task.name, "second")
+                                                  for control in ("start", "reference")))
+        self.assertEqual(ran.count(("second", "start")), 2)
+        self.assertIn(f"PASS {self.task.name} start", out.getvalue())
+        self.assertIn("FAIL second start", out.getvalue())
+        records = [json.loads(module.controls_record(self.project.relai, module.test_key(task, self.project.relai))
+                              .read_text()) for task in (self.task, other)]
+        self.assertEqual([record["ok"] for record in records], [True, False])
+
     def test_a_control_key_follows_the_patch_the_environment_and_the_expectation(self):
         self.standard()
         module = load_controls()

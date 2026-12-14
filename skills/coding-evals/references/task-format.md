@@ -33,6 +33,11 @@ files of steps 2, 3, 5, 6 and 8 and the fixed parts of `task.toml`, and prints w
 `--like`, it copies the shared commands, globs, `verify.py` and judges from a task you already
 validated from the same repository. Read and correct what it writes as the steps say.
 
+For several tasks from one repository, validate the first, then give `scaffold.py --like` the
+other candidates in one call, finish each task's own files, and run `controls.py` on all of them
+in one call: their controls share one pool, so the batch takes about as long as its slowest
+control.
+
 1. **Commits.** The start and fix commits ([sources](sources.md)) and the fix date; whether the
    source is public comes from scope.
 2. **Workspace history.** Bundle the start commit's history alone: fetch the start commit into an
@@ -118,8 +123,11 @@ legitimate solution passes. Before freezing, collect evidence for all three:
   `protected` it also scores every agent that runs the documented commands as changing tests.
   Exclude it from those globs or stop creating it; `new_files_ok` stops only the score.
   Declare the agent's first test command, the one the repository's docs lead to, as
-  `first_command` in `controls/controls.json`: `controls.py` runs it offline as the agent's user
-  and fails when it hangs past its timeout. In two tasks it hung offline (VS Code with no
+  `first_command` in `controls/controls.json`: `controls.py` runs it offline as the agent's user,
+  fails when it hangs past its timeout, and records what it left in the workspace, naming paths
+  under the `protected` or `restore` globs. That control is this evidence for the command: do not
+  run the same command again by hand. Run by hand only the documented commands it does not
+  cover (a build, a lint), and the reference-fix comparison when a result is unclear. In two tasks it hung offline (VS Code with no
   prebuilt `out/`, undici's `npm run test:unit` on a DNS lookup); prebuild what it needs, or set
   the repository's own skip switch in the image (`ENV CITGM=1` for undici).
 - **Evaluator validity.** Identify an assumption the tests share with the reference fix and
