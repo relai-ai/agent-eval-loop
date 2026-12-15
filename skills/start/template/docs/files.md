@@ -171,6 +171,7 @@ category = "billing"
 workspace = "/app"
 primary = "fixes-the-bug"            # the code evaluator that says the task was solved; reads the workspace
 synthetic = false                    # an injected bug: reported apart
+# profile = "<12 hex digits>"        # optional: the digest of repos/<repo>/ this task was built from
 
 [[metadata.relai.evaluators]]
 id = "code-review"
@@ -215,6 +216,43 @@ trajectory, evaluators that need one are "not recorded" and left out of the pass
 | `must_not_exist`, `secrets.canary` | for those checks |
 
 Missing params or hidden files are errors: the task itself is broken.
+
+### A repository profile
+
+`repos/<key>/profile.toml` records what every coding task built from the repository `<key>` of
+`[coding_evals].repos` shares, so a defect in the shared setup is found and fixed once.
+`repo_profile.py <key>` checks it, and `screen.py replay` uses it. It describes the repository,
+never one task: a task's own `environment/` and `tests/params.json` stay complete in the task.
+
+```toml
+image = "python:3.12-bookworm"       # a pinned base image with git; or dockerfile = "Dockerfile", a file beside this one
+workspace = "/app"                   # default
+user = "root"                        # default: the user install and the commands run as
+install = "pip install -r requirements.txt"      # runs with the network on
+test_globs = ["tests/**"]            # which changed files are tests; default: common test folders and file names
+replay = "python -m pytest -q {tests}"           # for screen.py replay: {tests} is the fix's test files
+# replay_globs = ["tests/**/test_*.py"]          # optional: which of those files the command can run; default: test_globs
+replay_timeout_sec = 900             # default
+install_files = ["requirements.txt"] # optional: the files install reads; commits where they are identical share one installed image
+known_failures = ["tests/test_dns.py::test_lookup: needs the network"]   # tests that fail or flake at the start, with the reason
+
+[env]                                # set for install and every command
+CITGM = "1"
+
+[commands]                           # what the repository's docs lead an agent to run; each runs offline in the check
+test = { command = "python -m pytest -q", timeout_sec = 600 }
+lint = { command = "ruff check ." }
+```
+
+A task built from a profile can record its digest as `[metadata.relai.coding].profile` (the first
+12 hex digits `repo_profile.py` writes to `work/profiles/<key>.json`); `check_task.py` then notes
+when the profile has changed since.
+
+`records/eval/screening/<key>.json`, written by `screen.py`, holds each candidate's `id`, `ref`,
+`start` and `fix` commits, `tests` and `sources` (the files its change touches), `replays` (exit
+codes per tree), `cases` (a graded behavior, `determined_by`, `evidence`, `resolution`), `verdict`
+(`decision`, `reason`, `by`), `task` (the task `scaffold.py` wrote from it) and `state` (`inventoried`, `replayed`, `kept`, `reserved`,
+`dropped`), plus each scan's range and counts.
 
 ### An agent-neutral task with its own services
 

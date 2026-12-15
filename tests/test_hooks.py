@@ -199,13 +199,18 @@ class CodexTest(HookBase):
 
     def test_patch_paths_run_the_checkers(self):
         task = self.repo.task()
+        second = self.repo.task("returns")
         (task / "task.toml").write_text((task / "task.toml").read_text().replace('type = "judge"', 'type = "code"'))
+        (second / "task.toml").write_text((second / "task.toml").read_text().replace('type = "judge"', 'type = "code"'))
         self.repo.write("relai/wiki/requirements/Bad_Id.md", "no title\n")
         out = self.hook("check-edit", None, tool="apply_patch", host="codex",
                         tool_input=patch("Update File: relai/tests/orders/task.toml",
+                                         "Update File: relai/tests/returns/task.toml",
                                          "Add File: relai/wiki/requirements/Bad_Id.md"))
         context = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("relai/bin/check_task.py relai/tests/orders relai/tests/returns --no-harbor", context)
         self.assertIn("semantic criterion needs a judge", context)
+        self.assertEqual(context.count("check_task.py"), 1)
         self.assertEqual(context.count("check_wiki.py` reported"), 1)
 
 

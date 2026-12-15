@@ -1071,8 +1071,9 @@ class TemplateContentsTest(unittest.TestCase):
     def test_template_ships_only_the_shared_checkers(self):
         from helpers import TEMPLATE
         shipped = sorted(p.name for p in (TEMPLATE / "bin").iterdir() if p.name != "__pycache__")
-        self.assertEqual(shipped, ["_common.py", "apply_setup.py", "benchmark.py", "check_candidate.py", "check_task.py", "check_trajectory.py",
-                                   "check_wiki.py", "controls.py", "freeze.py", "run_queue.py", "summarize.py"])
+        self.assertEqual(shipped, ["_common.py", "apply_setup.py", "benchmark.py", "check_candidate.py", "check_task.py",
+                                   "check_trajectory.py", "check_wiki.py", "controls.py", "freeze.py", "repo_profile.py",
+                                   "run_queue.py", "scaffold.py", "screen.py", "summarize.py"])
 
 
 class SplitTest(unittest.TestCase):

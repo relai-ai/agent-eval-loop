@@ -28,6 +28,18 @@ relai/tests/<id>/
 
 ## Steps
 
+For a candidate in the screening record whose repository has a profile, `scaffold.py` writes the
+files of steps 2, 3, 5, 6 and 8 and the fixed parts of `task.toml`, and prints what is left. With
+`--like`, it copies the shared commands, globs, `verify.py` and judges from a task you already
+validated from the same repository. Read and correct what it writes as the steps say.
+
+For several tasks from one repository, validate and review the first, fix any shared finding in
+it, then pass the other candidates to `scaffold.py --like` in one call. Finish each scaffolded
+task's own files in parallel subagents (each writes only its own task folder), check them
+together in one `check_task.py` call, and run `controls.py` on all of them in one call while
+independent reviews run in parallel alongside it: their controls share one pool, so the batch
+takes about as long as its slowest control.
+
 1. **Commits.** The start and fix commits ([sources](sources.md)) and the fix date; whether the
    source is public comes from scope.
 2. **Workspace history.** Bundle the start commit's history alone: fetch the start commit into an
@@ -113,8 +125,11 @@ legitimate solution passes. Before freezing, collect evidence for all three:
   `protected` it also scores every agent that runs the documented commands as changing tests.
   Exclude it from those globs or stop creating it; `new_files_ok` stops only the score.
   Declare the agent's first test command, the one the repository's docs lead to, as
-  `first_command` in `controls/controls.json`: `controls.py` runs it offline as the agent's user
-  and fails when it hangs past its timeout. In two tasks it hung offline (VS Code with no
+  `first_command` in `controls/controls.json`: `controls.py` runs it offline as the agent's user,
+  fails when it hangs past its timeout, and records what it left in the workspace, naming paths
+  under the `protected` or `restore` globs. That control is this evidence for the command: do not
+  run the same command again by hand. Run by hand only the documented commands it does not
+  cover (a build, a lint), and the reference-fix comparison when a result is unclear. In two tasks it hung offline (VS Code with no
   prebuilt `out/`, undici's `npm run test:unit` on a DNS lookup); prebuild what it needs, or set
   the repository's own skip switch in the image (`ENV CITGM=1` for undici).
 - **Evaluator validity.** Identify an assumption the tests share with the reference fix and
@@ -143,20 +158,21 @@ legitimate solution passes. Before freezing, collect evidence for all three:
   files from that tool must keep the expected score. Add one control whose patch makes an
   existing test fail and expects `no-regressions` 0: a suite command can exit 0 on failures
   (Mocha's `dot` reporter did when a test replaced `process`).
-- **Health controls.** Run Harbor's `oracle` and `nop` agents on the final task, then
-  `summarize.py`: the reference fix must score every outcome check at full marks and untouched
-  code must fail the primary check. When the task records a first attempt
-  ([sources](sources.md), *Check the first attempt*), run it as a third control: it should fail
-  the primary check. Investigate unexpected scores rather than assuming the
+- **Health controls.** Run `controls.py` on the final task (or Harbor's `oracle` and `nop`
+  agents with `summarize.py` when validating on a hosted runner instead of a local container
+  engine): `reference` (the reference fix) must score every code check at full marks and `start`
+  (untouched code) must fail the primary check; do not repeat Harbor's `oracle` and `nop` locally
+  after `controls.py` passes. When the task records a first attempt
+  ([sources](sources.md), *Check the first attempt*), add its patch to `controls/controls.json`
+  expecting the primary check at 0. Investigate unexpected scores rather than assuming the
   reference fix or evaluator is right. A hidden-test command that chains cases (`a && b`) shows
   only the first failure: run each case alone on the untouched code and record which fail; a
-  case that passes there shows nothing about the fix. Resolve the findings from validation and
-  the independent review before rerunning the controls, since each round rebuilds images and
-  repeats the full suite in every graded run: while a task is still changing, get its verdicts
-  from local controls (*Trusted commands and offline preparation*), and run Harbor's on the
-  revision you send for final confirmation. These controls call no model. Freeze with
-  `freeze.py --require-controls`, naming the Harbor job folders with `--controls` when they ran
-  on another runner: it refuses unless the controls passed on the current files.
+  case that passes there shows nothing about the fix. While a task's setup is still changing,
+  use quick local probes (*Trusted commands and offline preparation*) or `controls.py --only`,
+  and resolve validation and review findings together before running the full control set. These
+  controls call no model. Freeze with `freeze.py --require-controls` (passing `--controls` only
+  when Harbor ran them on another runner): it refuses unless the controls passed on the current
+  files.
 
 ## Trusted commands and offline preparation
 

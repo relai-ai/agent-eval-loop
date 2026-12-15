@@ -6,7 +6,10 @@ Run: python3 -m unittest discover -s tests"""
 from __future__ import annotations
 
 import importlib.util
+import contextlib
+import io
 import json
+import unittest.mock
 import os
 import shutil
 import subprocess
@@ -207,6 +210,303 @@ class ControlsTest(unittest.TestCase):
         self.assertIn("coder: git apply --whitespace=nowarn /tmp/relai-controls/regression.patch", engine.scripts)
         engine = FakeEngine([(0, ""), (0, ""), (1, "error: patch failed")])
         self.assertIn("patch failed (exit 1)", module.run_control(engine, "img", self.task, settings, control)["detail"])
+
+
+    def test_an_unchanged_passing_control_is_reused_and_a_changed_one_runs_again(self):
+        self.standard()
+        module = load_controls()
+        ran, removed = [], []
+
+        class FakeEngine(module.Engine):
+            def __init__(self):
+                super().__init__("fake")
+
+            def build(self, context, tag):
+                pass
+
+            def call(self, *args, timeout=None):
+                return 0, "8 17179869184"
+
+            def tags(self, repository):
+                return [f"{repository}:old", f"{repository}:older"]
+
+            def remove_image(self, tag):
+                removed.append(tag)
+
+        def run_control(engine, image, task, settings, control):
+            ran.append(control["id"])
+            return {"id": control["id"], "ok": control["id"] != "regression", "detail": "x", "seconds": 0.1}
+        module.find_engine = lambda requested: FakeEngine()
+        module.run_control = run_control
+        argv = ["controls.py", str(self.task), "--relai-dir", str(self.project.relai)]
+
+        def run(*extra):
+            ran.clear()
+            with unittest.mock.patch.object(sys, "argv", argv + list(extra)), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                code = module.main()
+            return code, sorted(set(ran)), out.getvalue()
+        code, first, _ = run()
+        everything = sorted(c["id"] for c in module.plan(self.task)[1])
+        self.assertEqual((code, first), (1, everything))
+        self.assertEqual(ran.count("regression"), 2)
+        (self.task / "instruction.md").write_text("A different request.\n")
+        code, second, out = run()
+        self.assertEqual(second, ["regression"])
+        self.assertIn("reused from", out)
+        (self.task / "solution" / "solve.sh").write_text((self.task / "solution" / "solve.sh").read_text() + "\n")
+        _, third, _ = run()
+        solving = sorted(c["id"] for c in module.plan(self.task)[1] if c.get("solve"))
+        self.assertEqual(third, sorted(set(solving) | {"regression"}))
+        (self.task / "tests" / "params.json").write_text((self.task / "tests" / "params.json").read_text() + "\n")
+        _, fourth, _ = run()
+        self.assertEqual(fourth, [c for c in everything if c != "first-command"])
+        self.assertEqual(run("--fresh")[1], everything)
+        self.assertEqual(removed, [])
+        self.assertEqual(run("--only", "start", "--fresh")[1], ["start"])
+        kept = json.loads(module.controls_record(self.project.relai, module.test_key(self.task, self.project.relai))
+                          .read_text())
+        self.assertTrue(kept["partial"])
+        self.assertEqual(sorted(r["id"] for r in kept["controls"]), [c for c in everything if c != "regression"])
+        self.assertEqual(run()[1], ["regression"])
+        removed.clear()
+        self.assertEqual(run("--clean")[0], 0)
+        self.assertEqual(len(removed), 2)
+        record = json.loads(module.controls_record(self.project.relai, module.test_key(self.task, self.project.relai))
+                            .read_text())
+        self.assertEqual(record["digest"], module.dir_digest(self.task))
+        self.assertTrue(all(r.get("key") for r in record["controls"]))
+
+
+    def test_a_failed_container_start_fails_one_control_and_stopping_removes_live_containers(self):
+        module = load_controls()
+
+        class FakeEngine(module.Engine):
+            def __init__(self):
+                super().__init__("fake")
+                self.started, self.removed = [], []
+
+            def start(self, image, cpus=None, memory_mb=None, network=False, env=None):
+                if image == "broken":
+                    raise RuntimeError("starting a container failed: no space")
+                self.started.append(f"c{len(self.started)}")
+                return self.started[-1]
+
+            def remove(self, name):
+                self.removed.append(name)
+        settings = {"workspace": "/app", "agent_user": "root", "cpus": None, "memory_mb": None}
+        result = module.run_control(FakeEngine(), "broken", self.task, settings, {"id": "start", "expect": {}})
+        self.assertEqual((result["ok"], result["detail"]), (False, "starting a container failed: no space"))
+        engine = FakeEngine()
+        stoppable = module.Stoppable(engine)
+        first, second = stoppable.start("image"), stoppable.start("image")
+        stoppable.remove(first)
+        stoppable.stop()
+        self.assertEqual(engine.removed, [first, second])
+        with self.assertRaises(RuntimeError):
+            stoppable.start("image")
+
+    def test_first_command_reports_left_files_and_can_take_the_profile_checks_result(self):
+        self.standard()
+        module = load_controls()
+
+        class FakeEngine(module.Engine):
+            def __init__(self):
+                super().__init__("fake")
+
+            def start(self, image, cpus=None, memory_mb=None, network=False, env=None):
+                return "c"
+
+            def run(self, name, script, user="root", workdir=None, timeout=None):
+                return (0, "?? tests/out.bin\n!! .cache/\n") if script.startswith("git status") else (1, "2 failed")
+
+            def remove(self, name):
+                pass
+        settings, controls = module.plan(self.task)
+        first = next(c for c in controls if c["id"] == "first-command")
+        result = module.run_control(FakeEngine(), "image", self.task, {**settings, "guarded": ["tests/**"]}, first)
+        self.assertTrue(result["ok"])
+        self.assertEqual((result["left"], result["left_under_protected_or_restore"]),
+                         (["tests/out.bin", ".cache/"], ["tests/out.bin"]))
+        self.assertIn("tests/out.bin", result["detail"])
+        relai = self.project.relai
+        self.assertIsNone(module.profile_proof(relai, self.task, first))
+        self.project.write("relai/repos/calc/profile.toml", 'image = "python:3.12"\n')
+        digest = module.profile_digest(relai, "calc")
+        toml = self.task / "task.toml"
+        toml.write_text(toml.read_text().replace("[metadata.relai.coding]\n",
+                                                 f'[metadata.relai.coding]\nprofile = "{digest}"\n', 1))
+        start = module.load_toml(toml)["metadata"]["relai"]["coding"]["start_commit"]
+
+        def checked(**changes):
+            record = {"profile": digest, "commit": start, "at": "2026-12-01T00:00:00+00:00", "commands": {
+                "test": {"command": first["command"], "runs": [{"exit": 1, "seconds": 3.0}]}}, **changes}
+            self.project.write("relai/work/profiles/calc.json", json.dumps(record))
+            return module.profile_proof(relai, self.task, first)
+        proof = checked()
+        self.assertEqual((proof["ok"], proof["from_profile"], proof["ran_at"]), (True, True, "2026-12-01T00:00:00+00:00"))
+        self.assertIsNone(checked(profile="0" * 12))
+        self.assertIsNone(checked(commit="f" * 40))
+        self.assertIsNone(checked(commands={"test": {"command": first["command"],
+                                                     "runs": [{"exit": None, "seconds": 60.0}]}}))
+        self.assertIsNone(checked(commands={"test": {"command": "another command",
+                                                     "runs": [{"exit": 0, "seconds": 1.0}]}}))
+        self.assertIsNone(module.profile_proof(relai, self.task, {**first, "stand_in": True}))
+
+    def test_several_tasks_run_in_one_pool_and_each_gets_its_record(self):
+        self.standard()
+        module = load_controls()
+        other = self.task.parent / "second"
+        shutil.copytree(self.task, other)
+        text = (other / "task.toml").read_text().replace(self.task.name, "second")
+        (other / "task.toml").write_text(text)
+        ran = []
+
+        class FakeEngine(module.Engine):
+            def __init__(self):
+                super().__init__("fake")
+
+            def build(self, context, tag):
+                pass
+
+            def call(self, *args, timeout=None):
+                return 0, "8 17179869184"
+
+        def run_control(engine, image, task, settings, control):
+            ran.append((task.name, control["id"]))
+            return {"id": control["id"], "ok": not (task.name == "second" and control["id"] == "start"),
+                    "detail": "x", "seconds": 0.1}
+        module.find_engine = lambda requested: FakeEngine()
+        module.run_control = run_control
+        argv = ["controls.py", str(self.task), str(other), "--relai-dir", str(self.project.relai), "--only",
+                "start,reference"]
+        with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(module.main(), 1)
+        self.assertEqual(sorted(set(ran)), sorted((name, control) for name in (self.task.name, "second")
+                                                  for control in ("start", "reference")))
+        self.assertEqual(ran.count(("second", "start")), 2)
+        self.assertIn(f"PASS {self.task.name} start", out.getvalue())
+        self.assertIn("FAIL second start", out.getvalue())
+        records = [json.loads(module.controls_record(self.project.relai, module.test_key(task, self.project.relai))
+                              .read_text()) for task in (self.task, other)]
+        self.assertEqual([record["ok"] for record in records], [True, False])
+
+    def test_a_control_key_follows_the_patch_the_environment_and_the_expectation(self):
+        self.standard()
+        module = load_controls()
+        settings, controls = module.plan(self.task)
+        before = module.control_keys(self.task, settings, controls)
+        patch = self.task / "controls" / "regression.patch"
+        patch.write_text(patch.read_text() + "\n")
+        after_patch = module.control_keys(self.task, settings, controls)
+        self.assertEqual([c for c in before if before[c] != after_patch[c]], ["regression"])
+        (self.task / "environment" / "Dockerfile").write_text(
+            (self.task / "environment" / "Dockerfile").read_text() + "\nRUN true\n")
+        after_env = module.control_keys(self.task, settings, controls)
+        self.assertTrue(all(after_env[c] != after_patch[c] for c in before))
+        (self.task / "tests" / "judges" / "code-review.md").write_text("Updated rubric wording.\n")
+        self.assertEqual(module.control_keys(self.task, settings, controls), after_env,
+                         "editing a judge rubric does not invalidate code controls")
+        controls[0] = {**controls[0], "expect": {"other": 1.0}}
+        self.assertNotEqual(module.control_keys(self.task, settings, controls)["start"], after_env["start"])
+
+    @unittest.skipUnless(have_pytest(), "pytest is not installed on this host")
+    def test_targeted_controls_skip_unrelated_checks_and_fall_back_when_needed(self):
+        marker = self.tmp / "suite-ran"
+        params = json.loads((self.task / "tests" / "params.json").read_text())
+        params["suite"]["command"] = f"touch {marker} && " + params["suite"]["command"]
+        (self.task / "tests" / "params.json").write_text(json.dumps(params))
+        ws = self.workspace()
+        tests = Path(tempfile.mkdtemp(prefix="tests-", dir=self.tmp)) / "tests"
+        shutil.copytree(self.task / "tests", tests)
+        logs = Path(tempfile.mkdtemp(prefix="logs-", dir=self.tmp))
+        (logs / "verifier").mkdir()
+        script = (f"import runpy, sys; sys.path.append({str(tests)!r}); "
+                  f"runpy.run_path({str(tests / 'verify.py')!r}, run_name='__main__')")
+        ran = subprocess.run([sys.executable, "-I", "-S", "-c", script], cwd=tests, capture_output=True, text=True,
+                             env={**os.environ, "RELAI_WORKSPACE": str(ws), "RELAI_LOGS": str(logs),
+                                  "RELAI_ONLY_EVALUATORS": "fixes-the-bug"})
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        rewards = json.loads((logs / "verifier" / "reward.json").read_text())
+        self.assertEqual(rewards, {"fixes-the-bug": 0.0})
+        self.assertFalse(marker.exists())
+
+        module = self.controls
+
+        class FakeEngine(module.Engine):
+            def __init__(self, replies):
+                super().__init__("fake")
+                self.replies, self.scripts = list(replies), []
+
+            def start(self, image, cpus, memory_mb):
+                return "c1"
+
+            def copy(self, name, source, dest):
+                pass
+
+            def run(self, name, script, user="root", workdir=None, timeout=None):
+                self.scripts.append(script)
+                return self.replies.pop(0) if self.replies else (0, "")
+
+            def remove(self, name):
+                pass
+
+        settings = {"workspace": "/app", "agent_user": "root", "cpus": None, "memory_mb": None}
+        engine = FakeEngine([(0, ""), (0, ""), (0, '{"fixes-the-bug": 0.0}')])
+        self.assertTrue(module.run_control(engine, "img", self.task, settings,
+                                           {"id": "start", "expect": {"fixes-the-bug": 0.0}})["ok"])
+        self.assertIn("bash /tests/test.sh --only fixes-the-bug", engine.scripts)
+
+        ref_engine = FakeEngine([(0, ""), (0, ""), (0, ""), (0, '{"fixes-the-bug": 1.0}')])
+        self.assertTrue(module.run_control(ref_engine, "img", self.task, settings,
+                                           {"id": "reference", "solve": True, "full": True,
+                                            "expect": {"fixes-the-bug": 1.0}})["ok"])
+        self.assertIn("bash /tests/test.sh", ref_engine.scripts)
+        self.assertFalse(any("--only" in s for s in ref_engine.scripts))
+
+        fallback = FakeEngine([(0, ""), (0, ""), (0, "{}"), (0, ""), (0, '{"fixes-the-bug": 0.0}')])
+        self.assertTrue(module.run_control(fallback, "img", self.task, settings,
+                                           {"id": "start", "expect": {"fixes-the-bug": 0.0}})["ok"])
+        self.assertEqual([s for s in fallback.scripts if "test.sh" in s],
+                         ["bash /tests/test.sh --only fixes-the-bug", "bash /tests/test.sh"])
+
+    def test_existing_task_images_are_reused_unless_fresh_is_given(self):
+        self.standard()
+        module = load_controls()
+        other = self.task.parent / "second"
+        shutil.copytree(self.task, other)
+        (other / "task.toml").write_text((other / "task.toml").read_text().replace(self.task.name, "second"))
+        built, existing = [], set()
+
+        class FakeEngine(module.Engine):
+            def __init__(self):
+                super().__init__("fake")
+
+            def has_image(self, tag):
+                return tag in existing
+
+            def build(self, context, tag):
+                built.append(tag)
+                existing.add(tag)
+
+            def call(self, *args, timeout=None):
+                return 0, "8 17179869184"
+
+        module.find_engine = lambda requested: FakeEngine()
+        module.run_control = lambda engine, image, task, settings, control: {
+            "id": control["id"], "ok": True, "detail": "ok", "seconds": 0.1}
+        argv = ["controls.py", str(self.task), str(other), "--relai-dir", str(self.project.relai), "--only", "start"]
+        with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(module.main(), 0)
+        self.assertEqual(len(built), 2)
+        built.clear()
+        (self.task / "tests" / "params.json").write_text((self.task / "tests" / "params.json").read_text() + "\n")
+        with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(module.main(), 0)
+        self.assertEqual(built, [], "already-built image for unchanged environment/ is reused")
+        with unittest.mock.patch.object(sys, "argv", argv + ["--fresh"]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(module.main(), 0)
+        self.assertEqual(len(built), 2, "--fresh rebuilds task images")
 
 
 class ControlsGateTest(unittest.TestCase):

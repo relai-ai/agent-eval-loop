@@ -161,7 +161,8 @@ def run_checker(relai_dir: Path, script: str, *args: str) -> str | None:
 
 
 def check_edit(event: dict, host: str) -> dict | None:
-    checks: dict[tuple, tuple] = {}
+    tasks_by_relai: dict[Path, list[str]] = {}
+    wiki_relais: list[Path] = []
     edited = []
     for path in edited_paths(event):
         relai_dir = relai_dir_of(path)
@@ -171,9 +172,15 @@ def check_edit(event: dict, host: str) -> dict | None:
         task = task_dir_of(path, relai_dir)
         if task:
             task_arg = task.relative_to(relai_dir.parent).as_posix()
-            checks.setdefault((relai_dir, "check_task.py", task_arg, "--no-harbor"), ())
+            queued = tasks_by_relai.setdefault(relai_dir, [])
+            if task_arg not in queued:
+                queued.append(task_arg)
         if path.relative_to(relai_dir).parts[:1] == ("wiki",) or (task and path.name == "task.toml"):
-            checks.setdefault((relai_dir, "check_wiki.py"), ())
+            if relai_dir not in wiki_relais:
+                wiki_relais.append(relai_dir)
+    checks = [(relai_dir, "check_task.py", *task_args, "--no-harbor")
+              for relai_dir, task_args in tasks_by_relai.items()]
+    checks += [(relai_dir, "check_wiki.py") for relai_dir in wiki_relais]
     reports = [r for r in (run_checker(*key) for key in checks) if r]
     if not reports:
         return None

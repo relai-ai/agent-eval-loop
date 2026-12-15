@@ -56,6 +56,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -69,7 +70,8 @@ from _common import (
     ENV_EXAMPLE_NAMES, HARBOR_PYTHON, JUNK_DIRS, Report, declared_evaluators, dir_digest,
     evals_config, relai_root, expand_globs, file_sha256, frozen_state, load_toml, normalized, repo_root,
     scan_secrets, secret_values, test_key, walk_files, runner_settings, pass_mark, harbor_version,
-    evaluator_criteria, judge_input_error, load_controls, on_level, score_levels, scoring_marks,
+    evaluator_criteria, glob_regex, judge_input_error, load_controls, on_level, profile_digest, score_levels,
+    scoring_marks,
 )
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
@@ -277,6 +279,83 @@ LEAK_MIN_BYTES = 20
 
 
 BUNDLE_NOTE_BYTES = 100 * 1024 * 1024
+BUNDLE_CACHE_LIMIT = 256
+
+
+def private_cache_dir(folder: Path, uid: int) -> bool:
+    """Ensure folder is a directory owned by uid with no group or world permissions."""
+    try:
+        if not folder.exists() and not folder.is_symlink():
+            folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+        info = os.lstat(folder)
+        return stat.S_ISDIR(info.st_mode) and info.st_uid == uid and (info.st_mode & 0o077) == 0
+    except OSError:
+        return False
+
+
+def bundle_cache_path() -> Path | None:
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    candidates = []
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    if xdg:
+        candidates.append(Path(xdg) / "relai")
+    try:
+        candidates.append(Path.home() / ".cache" / "relai")
+    except RuntimeError:
+        pass
+    candidates.append(Path(tempfile.gettempdir()) / f"relai-{uid}")
+    for folder in candidates:
+        if private_cache_dir(folder, uid):
+            return folder / "bundle-checks.json"
+    return None
+
+
+def read_bundle_cache(cache_file: Path | None) -> dict:
+    if cache_file is None:
+        return {}
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    if not private_cache_dir(cache_file.parent, uid):
+        return {}
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(cache_file, flags)
+    except OSError:
+        return {}
+    try:
+        with os.fdopen(fd, "r", encoding="utf-8") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or (info.st_mode & 0o077) != 0:
+                return {}
+            loaded = json.load(handle)
+            return loaded if isinstance(loaded, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_bundle_cache(cache_file: Path | None, cache_key: str, value: list) -> None:
+    if cache_file is None:
+        return
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    if not private_cache_dir(cache_file.parent, uid):
+        return
+    try:
+        if cache_file.exists() or cache_file.is_symlink():
+            info = os.lstat(cache_file)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
+                return
+        existing = read_bundle_cache(cache_file)
+        existing.pop(cache_key, None)
+        existing[cache_key] = value
+        while len(existing) > BUNDLE_CACHE_LIMIT:
+            existing.pop(next(iter(existing)))
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=cache_file.parent,
+                                         prefix=".relai-bundle-", delete=False) as temp:
+            os.fchmod(temp.fileno(), 0o600)
+            json.dump(existing, temp)
+            temp_path = Path(temp.name)
+        temp_path.replace(cache_file)
+    except OSError:
+        pass
 
 
 def nested_eval_state(clone: Path, head: str) -> tuple[list[str], list[str]]:
@@ -299,6 +378,17 @@ def nested_eval_state(clone: Path, head: str) -> tuple[list[str], list[str]]:
 def bundle_contents(bundle: Path, commits: list[str]) -> tuple[list[str], list[str], list[str], list[str]]:
     """(present, heads, eval dirs, bundles): which of these commits a clone of the bundle contains, its heads,
     and any RELAI state or git bundles in the heads' trees."""
+    cache_file = bundle_cache_path()
+    cache_key = None
+    try:
+        with bundle.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        cache_key = f"{digest}:{','.join(commits)}"
+        cached = read_bundle_cache(cache_file).get(cache_key)
+        if isinstance(cached, list) and len(cached) == 4:
+            return cached[0], cached[1], cached[2], cached[3]
+    except (OSError, ValueError, AttributeError):
+        cache_key = None
     listed = subprocess.run(["git", "bundle", "list-heads", str(bundle)], capture_output=True, text=True)
     heads = [line.split()[0] for line in listed.stdout.splitlines() if line.strip()]
     with tempfile.TemporaryDirectory(prefix="relai-bundle-check-") as tmp:
@@ -313,26 +403,13 @@ def bundle_contents(bundle: Path, commits: list[str]) -> tuple[list[str], list[s
             found = nested_eval_state(clone, head)
             eval_dirs += [d for d in found[0] if d not in eval_dirs]
             bundles += [b for b in found[1] if b not in bundles]
+    if cache_key:
+        write_bundle_cache(cache_file, cache_key, [present, heads, eval_dirs, bundles])
     return present, heads, eval_dirs, bundles
 
 
 def is_root(user) -> bool:
     return str(user).split(":")[0] in ("root", "0")
-
-
-def glob_regex(pattern: str) -> re.Pattern:
-    """The verifier's path globs (coding_checks.glob_regex): ** any directories, * and ? within one segment."""
-    out, i = "", 0
-    while i < len(pattern):
-        if pattern.startswith("**/", i):
-            out, i = out + "(?:.*/)?", i + 3
-        elif pattern.startswith("**", i):
-            out, i = out + ".*", i + 2
-        elif pattern[i] in "*?":
-            out, i = out + ("[^/]*" if pattern[i] == "*" else "[^/]"), i + 1
-        else:
-            out, i = out + re.escape(pattern[i]), i + 1
-    return re.compile("^" + out + "$")
 
 
 def reaches_into(ignored: str, tracked: str) -> bool:
@@ -620,19 +697,26 @@ def check_coding(task: Path, config: dict, relai_dir: Path, report: Report) -> N
         report.error("tests/test.sh must clear /logs/verifier and run verify.py isolated (python3 -I -S), as the "
                      "plugin's verifier test.sh does: the agent can write there before the verifier runs")
 
-    hidden_files = {}
+    hidden_files, hidden_sizes = {}, set()
     for folder in (tests_dir, task / "solution"):
         for path in walk_files(folder, JUNK_DIRS) if folder.is_dir() else []:
             if (not path.is_relative_to(tests_dir / "protected") and not path.is_relative_to(tests_dir / "setup")
-                    and path.name != "coding_checks.py"
-                    and path.stat().st_size >= LEAK_MIN_BYTES):
-                hidden_files[file_sha256(path)] = path.relative_to(task).as_posix()
+                    and path.name != "coding_checks.py"):
+                size = path.stat().st_size
+                if size >= LEAK_MIN_BYTES:
+                    hidden_files[file_sha256(path)] = path.relative_to(task).as_posix()
+                    hidden_sizes.add(size)
     visible = [*(walk_files(env_dir, JUNK_DIRS) if env_dir.is_dir() else []), task / "instruction.md"]
     for path in visible:
-        if path.is_file() and path.stat().st_size >= LEAK_MIN_BYTES and (match := hidden_files.get(file_sha256(path))):
+        if path.is_file() and path.stat().st_size in hidden_sizes and (match := hidden_files.get(file_sha256(path))):
             report.error(f"{path.relative_to(task)} is a copy of {match}, which the agent must not see")
     if fix and (task / "instruction.md").is_file() and fix[:7] in (task / "instruction.md").read_text(errors="ignore"):
         report.error("instruction.md mentions the fix commit")
+    check_instruction(task, report)
+    recorded, current = coding.get("profile"), profile_digest(relai_dir, str(coding.get("repo")))
+    if isinstance(recorded, str) and current and recorded != current:
+        report.note(f"relai/repos/{coding.get('repo')}/ changed since this task was built from it (profile "
+                    f"{recorded}, now {current}): check whether the change applies to this task")
     for bundle in sorted(env_dir.glob("*.bundle")) if env_dir.is_dir() else []:
         if not shutil.which("git"):
             report.note(f"git is not on PATH, so {bundle.name} was not checked for the fix commit")
@@ -657,6 +741,44 @@ def check_coding(task: Path, config: dict, relai_dir: Path, report: Report) -> N
         if isinstance(start, str) and not any(h.startswith(start) for h in heads):
             report.error(f"{bundle.name}'s head is {', '.join(h[:10] for h in heads) or 'missing'}, not the start "
                          f"commit {start[:10]}")
+
+
+FIX_SECTION_RE = re.compile(r"(?im)^[\s#*>_-]*(suggested|proposed|possible|potential)\s+(fix|solution|patch)\b"
+                            r"|^[\s#*>_-]*root\s+cause\b")
+
+
+def fix_paths(task: Path) -> list[str]:
+    """The repository paths the reference fix and the hidden tests change."""
+    paths = []
+    for patch in sorted((task / "solution").glob("*.patch")) + sorted((task / "solution").glob("*.diff")):
+        for line in patch.read_text(errors="ignore").splitlines():
+            if line.startswith("+++ ") and not line.startswith("+++ /dev/null"):
+                path = line[4:].split("\t")[0].strip()
+                paths.append(path[2:] if path.startswith("b/") else path)
+    params = task / "tests" / "params.json"
+    try:
+        hidden = json.loads(params.read_text()).get("hidden_tests", {}).get("files", {}) if params.is_file() else {}
+    except (ValueError, AttributeError):
+        hidden = {}
+    return list(dict.fromkeys(paths + [p for p in (hidden.values() if isinstance(hidden, dict) else []) if isinstance(p, str)]))
+
+
+def check_instruction(task: Path, report: Report) -> None:
+    """Notices on what an instruction may give away or fail to ask; the reviewer decides (review-coding-task.md)."""
+    path = task / "instruction.md"
+    text = path.read_text(errors="ignore") if path.is_file() else ""
+    if not text.strip():
+        return
+    named = [p for p in fix_paths(task) if p in text or (len(Path(p).name) > 6 and Path(p).name in text)]
+    if named:
+        report.note(f"instruction.md names {', '.join(named[:5])}, which the fix or the hidden tests change: keep a "
+                    "file name only when the developer's request gave it")
+    if match := FIX_SECTION_RE.search(text):
+        report.note(f"instruction.md has a section that reads as a diagnosis or a fix ({match.group(0).strip()!r}): "
+                    "the request holds no diagnosis or approach the developer did not give")
+    if text.rstrip().endswith("?"):
+        report.note("instruction.md ends with a question, which an agent may answer instead of changing code "
+                    "(coding-evals sources.md, *A pull request*)")
 
 
 def check_harbor_layout(task: Path, config: dict, report: Report) -> None:
