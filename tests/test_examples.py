@@ -1022,6 +1022,151 @@ class TriageTest(unittest.TestCase):
         self.assertEqual(path.read_text(), saved, "reporting must not rewrite saved verdicts")
 
 
+class SingleCallTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.repo = Repo()
+        shutil.copy(EXAMPLES / "single_call.py", self.repo.relai / "bin" / "single_call.py")
+        self.spec = {
+            "id": "wording",
+            "expected": "runs the module tests",
+            "feared": "submits at once",
+            "context": {"messages": [{"role": "system", "content": "Run the tests before submitting."},
+                                     {"role": "user", "content": "Fix the bug."}],
+                        "settings": {"tools": "bash: run a command"}},
+            "variants": [{"name": "incumbent"},
+                         {"name": "rewording", "edits": [{"find": "Run the tests before submitting.",
+                                                          "replace": "Before submitting, run the tests."}]},
+                         {"name": "candidate", "edits": [{"append": {"role": "user", "content": "Check siblings."}},
+                                                         {"find": "run a command", "replace": "run one command",
+                                                          "in": "settings.tools"}]}],
+            "samples": 2,
+        }
+        self.test_dir = self.repo.relai / "work" / "improve" / "single-call" / "wording"
+
+    def tearDown(self) -> None:
+        self.repo.close()
+
+    def write_spec(self, spec: dict) -> Path:
+        return self.repo.write("spec.json", json.dumps(spec))
+
+    def fake_model(self, sent: list):
+        def call(messages, settings, relai_dir):
+            sent.append((messages, settings))
+            text = f"reply {len(sent)}"
+            return {"text": text, "message": {"role": "assistant", "content": text}, "cost_usd": 0.001}
+        return call
+
+    def run_spec(self, single_call, sent: list, overwrite: bool = False) -> int:
+        args = SimpleNamespace(spec=str(self.write_spec(self.spec)), dry_run=False, overwrite=overwrite)
+        with patch.object(single_call, "adapt_call_model", side_effect=self.fake_model(sent)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return single_call.cmd_run(args, self.repo.relai)
+
+    def test_run_sends_each_variant_and_writes_a_blinded_copy_without_variant_names(self):
+        single_call = load("single_call")
+        sent = []
+        self.assertEqual(self.run_spec(single_call, sent), 0)
+        self.assertEqual(len(sent), 6)
+        self.assertEqual(sent[0][0], self.spec["context"]["messages"])
+        self.assertIn({"role": "system", "content": "Before submitting, run the tests."}, sent[2][0])
+        self.assertEqual(sent[4][0][-1], {"role": "user", "content": "Check siblings."})
+        self.assertEqual(sent[4][1], {"tools": "bash: run one command"})
+        self.assertEqual(sent[0][1], {"tools": "bash: run a command"})
+        rows = [json.loads(line) for line in (self.test_dir / "responses.jsonl").read_text().splitlines()]
+        self.assertEqual([r["variant"] for r in rows], ["incumbent"] * 2 + ["rewording"] * 2 + ["candidate"] * 2)
+        self.assertEqual(json.loads((self.test_dir / "spec.json").read_text()), self.spec)
+        self.assertEqual(sorted(p.name for p in (self.test_dir / "blind").iterdir()), ["blinded.jsonl"])
+        blinded = (self.test_dir / "blind" / "blinded.jsonl").read_text()
+        for name in ("incumbent", "rewording", "candidate", "variant", "message"):
+            self.assertNotIn(name, blinded)
+        header, *samples = [json.loads(line) for line in blinded.splitlines()]
+        self.assertEqual(header, {"expected": "runs the module tests", "feared": "submits at once"})
+        self.assertEqual(sorted(r["id"] for r in samples), sorted(r["id"] for r in rows))
+        self.assertEqual(json.loads((self.test_dir / "key.json").read_text()), {r["id"]: r["variant"] for r in rows})
+        with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
+            self.run_spec(single_call, [])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertEqual(self.run_spec(single_call, [], overwrite=True), 0)
+
+    def test_why_asks_only_the_chosen_samples_in_a_branch_after_their_reply(self):
+        single_call = load("single_call")
+        self.assertEqual(self.run_spec(single_call, []), 0)
+        rows = [json.loads(line) for line in (self.test_dir / "responses.jsonl").read_text().splitlines()]
+        labels = self.repo.write("labels.json", json.dumps({r["id"]: ("feared" if r["variant"] == "candidate" else "expected")
+                                                            for r in rows}))
+        sent = []
+        args = SimpleNamespace(test_dir=str(self.test_dir), question="Why X rather than Y?", ids=None,
+                               labels=str(labels), label="feared", samples=2)
+        with patch.object(single_call, "adapt_call_model", side_effect=self.fake_model(sent)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(single_call.cmd_why(args, self.repo.relai), 0)
+        self.assertEqual(len(sent), 4)
+        candidate = [r for r in rows if r["variant"] == "candidate"][0]
+        self.assertEqual(sent[0][0][-3:], [{"role": "user", "content": "Check siblings."}, candidate["message"],
+                                           {"role": "user", "content": "Why X rather than Y?"}])
+        self.assertEqual(sent[0][1], {"tools": "bash: run one command"})
+        answers = [json.loads(line) for line in (self.test_dir / "why.jsonl").read_text().splitlines()]
+        self.assertEqual({a["variant"] for a in answers}, {"candidate"})
+        self.assertEqual(len(answers), 4)
+        both = SimpleNamespace(**{**vars(args), "ids": candidate["id"]})
+        with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
+            single_call.cmd_why(both, self.repo.relai)
+        self.assertEqual(raised.exception.code, 2)
+        self.assertEqual(self.run_spec(single_call, [], overwrite=True), 0)
+        self.assertFalse((self.test_dir / "why.jsonl").exists())
+
+    def test_tally_joins_labels_to_variants_and_flags_missing_or_unknown_ids(self):
+        test_dir = self.repo.root / "t"
+        test_dir.mkdir()
+        (test_dir / "key.json").write_text(json.dumps({"a": "incumbent", "b": "incumbent", "c": "candidate"}))
+        labels = self.repo.write("labels.json", json.dumps({"a": "feared", "b": "expected", "c": "expected"}))
+        out = self.repo.run("single_call.py", "tally", str(test_dir), "--labels", str(labels))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("variant\tn\texpected\tfeared", out.stdout)
+        self.assertIn("incumbent\t2\t1 (50%)\t1 (50%)", out.stdout)
+        self.assertIn("candidate\t1\t1 (100%)\t0 (0%)", out.stdout)
+        labels.write_text(json.dumps({"a": "feared", "z": "expected"}))
+        out = self.repo.run("single_call.py", "tally", str(test_dir), "--labels", str(labels))
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("2 samples have no label", out.stderr)
+        self.assertIn("unknown ids: z", out.stderr)
+
+    def test_unadapted_parts_and_invalid_specs_stop_with_status_2_and_no_call(self):
+        spec = dict(self.spec, context={"trajectory": "traj.json", "step": 3})
+        out = self.repo.run("single_call.py", "run", str(self.write_spec(spec)))
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("ADAPT: rebuild what the harness sends", out.stderr)
+        out = self.repo.run("single_call.py", "run", str(self.write_spec(self.spec)))
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("ADAPT: send one call", out.stderr)
+        cases = {
+            "no message contains 'absent'": dict(self.spec, variants=[{"name": "x", "edits": [{"find": "absent", "replace": "y"}]}]),
+            "settings.tools does not contain": dict(self.spec, variants=[{"name": "x", "edits": [{"find": "absent", "replace": "y", "in": "settings.tools"}]}]),
+            "unique name": dict(self.spec, variants=[{"name": "x"}, {"name": "x"}]),
+            "id must be": dict(self.spec, id="../escape"),
+            "samples must be": dict(self.spec, samples=True),
+            "append needs": dict(self.spec, variants=[{"name": "x", "edits": [{"append": "text"}]}]),
+            "in must be": dict(self.spec, variants=[{"name": "x", "edits": [{"find": "a", "replace": "b", "in": "settings."}]}]),
+            "objects with a role": dict(self.spec, context={"messages": ["text"]}),
+        }
+        for expected, bad in cases.items():
+            out = self.repo.run("single_call.py", "run", str(self.write_spec(bad)))
+            self.assertEqual(out.returncode, 2, expected)
+            self.assertIn(expected, out.stderr)
+        self.repo.write("broken.json", "{")
+        out = self.repo.run("single_call.py", "run", str(self.repo.root / "broken.json"))
+        self.assertEqual(out.returncode, 2)
+        self.assertNotIn("Traceback", out.stderr)
+
+    def test_dry_run_prints_variants_and_the_call_count_without_a_call(self):
+        out = self.repo.run("single_call.py", "run", str(self.write_spec(self.spec)), "--dry-run")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("Before submitting, run the tests.", out.stdout)
+        self.assertIn("Check siblings.", out.stdout)
+        self.assertIn("6 calls (3 variants x 2 samples)", out.stdout)
+        self.assertFalse(self.test_dir.exists())
+
+
 class AnyProviderTest(unittest.TestCase):
     def setUp(self) -> None:
         self.repo = Repo()

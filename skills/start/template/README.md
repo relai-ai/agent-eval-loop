@@ -228,13 +228,13 @@ environment error; errors go to stderr. `--json` prints machine-readable output 
 | `python3 relai/bin/run_queue.py relai/work/runs/<run-id> init\|run\|status` | For a coding-agent run of many tasks and agents: `init --tasks ... --agents <ids>` queues every (task, agent) pair, `run` starts one Harbor job per pair still missing trials and resumes after a restart, retrying only missing attempts, `status` shows each pair (the `coding-evals` skill) |
 | `python3 relai/bin/benchmark.py init\|sample\|batch\|record\|fidelity\|exclude\|coverage <id>` | For a benchmark: `init` its splits and sample, choose a `batch`, `record` after every run, check `fidelity` against its own scorer, `exclude` cases that cannot be scored fairly |
 
-Example scripts (a Harbor agent and launcher, a native runner, an API judge, a trace triager and
-a code-evaluator helper) live in the plugin's `examples/`. None is part of `relai/` until an
-integration chooses it; then it is copied, owned and adapted like any project code, or replaced
-by a project-native equivalent that meets the same contract. Some installs (the Skills CLI, Gemini
-CLI or a manual copy of the skills) do not include `examples/`: then fetch the needed file from the
-plugin repository (github.com/relai-ai/agent-eval-loop) at the installed version, or write a
-project-native equivalent.
+Example scripts (a Harbor agent and launcher, a native runner, an API judge, a trace triager, a
+skeleton for single-call tests and a code-evaluator helper) live in the plugin's `examples/`. None
+is part of `relai/` until an integration chooses it; then it is copied, owned and adapted like any
+project code, or replaced by a project-native equivalent that meets the same contract. Some
+installs (the Skills CLI, Gemini CLI or a manual copy of the skills) do not include `examples/`:
+then fetch the needed file from the plugin repository (github.com/relai-ai/agent-eval-loop) at the
+installed version, or write a project-native equivalent.
 
 ## Adapting supplied implementations
 

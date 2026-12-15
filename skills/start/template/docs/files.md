@@ -463,8 +463,8 @@ reason an item does not apply.
   best, and the evidence that would show the plan wrong.
 - `- Challenge:` who challenged it, whether it was independent, any search, and the outcome.
 - `- Fires:` the signal that shows the mechanism was used, its rate for the candidate and the
-  incumbent, and whether replays, trajectories or logs showed it (a model or settings swap fires
-  by construction).
+  incumbent, and whether single-call tests, trajectories or logs showed it (a model or settings
+  swap fires by construction).
 - `- Detectable:` the predicted effect and what the planned selection and repetitions can resolve.
 
 ## `decisions.md` and `UPSTREAM.md`
@@ -566,6 +566,9 @@ and keep protected assessment contents out. Raw runs, candidates and scratch sta
   re-reading when earlier context was summarized: `phase`, `candidate`, `next_step`, `families`
   (idea families tried and open), `resources_left` and `updated`. `resources_left` is a snapshot
   as of `updated`; the agreement and the recorded spend are authoritative.
+- `work/improve/single-call/<id>/`: one single-call test's spec, variants, responses, key, why
+  answers and `blind/`, the blinded copy a labeler sees (the layout `examples/single_call.py`
+  writes); record what it showed in `changes.md` or the notes.
 - `records/improve/notes.md`: evidence-backed lessons, updated rather than appended.
 
 ## `records/loop/state.json`

@@ -49,7 +49,8 @@ class PluginTest(unittest.TestCase):
                     continue
                 if not (doc.parent / unquote(parsed.path)).exists():
                     missing.append(f"{doc.relative_to(PLUGIN)}: {target}")
-        for name in ("judge.py", "triage.py", "native_runner.py", "launcher.py", "harbor_agent.py", "evaluate.py"):
+        for name in ("judge.py", "triage.py", "native_runner.py", "launcher.py", "harbor_agent.py", "evaluate.py",
+                     "single_call.py"):
             if not (EXAMPLES / name).is_file():
                 missing.append(f"examples/{name}")
         self.assertEqual(missing, [])

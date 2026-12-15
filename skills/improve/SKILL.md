@@ -64,7 +64,7 @@ boundaries. Establish these from the request and project evidence before depende
   paid execution or the integration requires it, including a maximum concurrency before parallel
   runs ([resource policy](../start/template/README.md#resources-and-expectations)); do not require
   every kind of cap for every task. When your plan may include model calls outside the declared
-  runs, such as single-call probes or decision-point replays ([prompting](references/prompting.md)),
+  runs, such as single-call tests ([prompting](references/prompting.md)),
   establish with the other resource terms whether the allowance covers them and how their spend is
   recorded, asking only when the request and existing agreement do not settle it.
 - **Evidence and delivery:** record your provisional measurement and verification approach
@@ -103,12 +103,13 @@ candidate's `changes.md` entry or the checkpoint, why it does not apply.
   Update the checkpoint at each moment below.
 - **Before the first candidate:** unless the project already records one, write a short profile of
   how each model the agent uses responds to instructions, from its documentation when web access is
-  available and permitted, and a few single-call probes covered by the agreement
+  available and permitted, and a few single-call tests covered by the agreement
   ([prompting](references/prompting.md#learn-how-the-model-responds-to-instructions)).
-- **When diagnosing a behavioral failure:** probe the decision point where behavior goes wrong
-  before proposing a change (improve-loop,
+- **When diagnosing a behavioral failure:** before proposing a change, test the decision point
+  where behavior goes wrong with single-call tests and ask the model why it chose as it did
+  (improve-loop,
   [Diagnosing and proposing changes](references/improve-loop.md#diagnosing-and-proposing-changes),
-  step 2). Use runs to confirm what probes suggest; a run costs far more than a probe.
+  step 2). Use runs to confirm what these tests suggest; a run costs far more than a single call.
 - **Before choosing the next candidate, and whenever no proposal is ready:** widen the options
   ([Generate and diversify proposals](references/improve-loop.md#generate-and-diversify-proposals)).
   For several alternatives or revisions of one mechanism, follow
