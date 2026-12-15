@@ -56,6 +56,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -281,9 +282,80 @@ BUNDLE_NOTE_BYTES = 100 * 1024 * 1024
 BUNDLE_CACHE_LIMIT = 256
 
 
-def bundle_cache_path() -> Path:
+def private_cache_dir(folder: Path, uid: int) -> bool:
+    """Ensure folder is a directory owned by uid with no group or world permissions."""
+    try:
+        if not folder.exists() and not folder.is_symlink():
+            folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+        info = os.lstat(folder)
+        return stat.S_ISDIR(info.st_mode) and info.st_uid == uid and (info.st_mode & 0o077) == 0
+    except OSError:
+        return False
+
+
+def bundle_cache_path() -> Path | None:
     uid = os.getuid() if hasattr(os, "getuid") else 0
-    return Path(tempfile.gettempdir()) / f"relai-bundle-checks-{uid}.json"
+    candidates = []
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    if xdg:
+        candidates.append(Path(xdg) / "relai")
+    try:
+        candidates.append(Path.home() / ".cache" / "relai")
+    except RuntimeError:
+        pass
+    candidates.append(Path(tempfile.gettempdir()) / f"relai-{uid}")
+    for folder in candidates:
+        if private_cache_dir(folder, uid):
+            return folder / "bundle-checks.json"
+    return None
+
+
+def read_bundle_cache(cache_file: Path | None) -> dict:
+    if cache_file is None:
+        return {}
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    if not private_cache_dir(cache_file.parent, uid):
+        return {}
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(cache_file, flags)
+    except OSError:
+        return {}
+    try:
+        with os.fdopen(fd, "r", encoding="utf-8") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or (info.st_mode & 0o077) != 0:
+                return {}
+            loaded = json.load(handle)
+            return loaded if isinstance(loaded, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_bundle_cache(cache_file: Path | None, cache_key: str, value: list) -> None:
+    if cache_file is None:
+        return
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    if not private_cache_dir(cache_file.parent, uid):
+        return
+    try:
+        if cache_file.exists() or cache_file.is_symlink():
+            info = os.lstat(cache_file)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
+                return
+        existing = read_bundle_cache(cache_file)
+        existing.pop(cache_key, None)
+        existing[cache_key] = value
+        while len(existing) > BUNDLE_CACHE_LIMIT:
+            existing.pop(next(iter(existing)))
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=cache_file.parent,
+                                         prefix=".relai-bundle-", delete=False) as temp:
+            os.fchmod(temp.fileno(), 0o600)
+            json.dump(existing, temp)
+            temp_path = Path(temp.name)
+        temp_path.replace(cache_file)
+    except OSError:
+        pass
 
 
 def nested_eval_state(clone: Path, head: str) -> tuple[list[str], list[str]]:
@@ -312,10 +384,9 @@ def bundle_contents(bundle: Path, commits: list[str]) -> tuple[list[str], list[s
         with bundle.open("rb") as handle:
             digest = hashlib.file_digest(handle, "sha256").hexdigest()
         cache_key = f"{digest}:{','.join(commits)}"
-        if cache_file.is_file() and not cache_file.is_symlink():
-            cached = json.loads(cache_file.read_text(encoding="utf-8")).get(cache_key)
-            if isinstance(cached, list) and len(cached) == 4:
-                return cached[0], cached[1], cached[2], cached[3]
+        cached = read_bundle_cache(cache_file).get(cache_key)
+        if isinstance(cached, list) and len(cached) == 4:
+            return cached[0], cached[1], cached[2], cached[3]
     except (OSError, ValueError, AttributeError):
         cache_key = None
     listed = subprocess.run(["git", "bundle", "list-heads", str(bundle)], capture_output=True, text=True)
@@ -332,25 +403,8 @@ def bundle_contents(bundle: Path, commits: list[str]) -> tuple[list[str], list[s
             found = nested_eval_state(clone, head)
             eval_dirs += [d for d in found[0] if d not in eval_dirs]
             bundles += [b for b in found[1] if b not in bundles]
-    if cache_key and not cache_file.is_symlink():
-        try:
-            existing = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.is_file() else {}
-            if not isinstance(existing, dict):
-                existing = {}
-            existing.pop(cache_key, None)
-            existing[cache_key] = [present, heads, eval_dirs, bundles]
-            while len(existing) > BUNDLE_CACHE_LIMIT:
-                existing.pop(next(iter(existing)))
-            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=cache_file.parent,
-                                             prefix=".relai-bundle-", delete=False) as temp:
-                json.dump(existing, temp)
-                temp_path = Path(temp.name)
-            if not cache_file.is_symlink():
-                temp_path.replace(cache_file)
-            else:
-                temp_path.unlink(missing_ok=True)
-        except (OSError, ValueError):
-            pass
+    if cache_key:
+        write_bundle_cache(cache_file, cache_key, [present, heads, eval_dirs, bundles])
     return present, heads, eval_dirs, bundles
 
 

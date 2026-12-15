@@ -3,7 +3,7 @@
 
 Usage:
   python3 relai/bin/repo_profile.py <repo key> [--commit REV | --branch NAME] [--repeat N] [--plan]
-          [--jobs N] [--fresh] [--engine docker|podman]
+          [--fresh] [--engine docker|podman]
   python3 relai/bin/repo_profile.py <repo key> --clean
 
 A profile is relai/repos/<key>/profile.toml (docs/files.md, *A repository profile*): what every coding task
@@ -52,13 +52,12 @@ import sys
 import tempfile
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import REPO_KEY_RE, dir_digest, evals_config, exit_on_sigterm, fail, load_json, load_profile, profile_digest, profile_dir, relai_root, repo_root
-from controls import Engine, Stoppable, default_jobs, find_engine
+from controls import Engine, find_engine
 
 INSTALL_TIMEOUT = 3600
 KEPT_IMAGES = 3
@@ -243,33 +242,13 @@ def offline_run(engine: Engine, image: str, profile: dict, command: dict | None)
 
 
 def check(engine: Engine, relai_dir: Path, key: str, profile: dict, git_dir: Path, commit: str, repeat: int,
-          fresh: bool = False, jobs: int | None = None) -> dict:
+          fresh: bool = False) -> dict:
     image, _, install = installed(engine, relai_dir, key, profile, git_dir, commit, fresh=fresh)
     install = dict(install)
     after_install = install.pop("left") if "left" in install else offline_run(engine, image, profile, None)["left"]
-    at_once = jobs if jobs and jobs > 0 else (
-        default_jobs(engine, {"cpus": None, "memory_mb": None}) if isinstance(engine, Engine) else 1)
-    planned = [(cid, idx, cmd) for cid, cmd in profile["commands"].items() for idx in range(repeat)]
-    raw_runs: dict[tuple[str, int], dict] = {}
-    if at_once <= 1 or len(planned) <= 1:
-        for cid, idx, cmd in planned:
-            raw_runs[(cid, idx)] = offline_run(engine, image, profile, cmd)
-    else:
-        stoppable = Stoppable(engine)
-        pool = ThreadPoolExecutor(max_workers=min(len(planned), at_once))
-        try:
-            futures = {pool.submit(offline_run, stoppable, image, profile, cmd): (cid, idx)
-                       for cid, idx, cmd in planned}
-            for future in futures:
-                raw_runs[futures[future]] = future.result()
-        except BaseException:
-            pool.shutdown(wait=False, cancel_futures=True)
-            stoppable.stop()
-            raise
-        pool.shutdown()
     results, failed, left = {}, [], []
     for command_id, command in profile["commands"].items():
-        runs = [raw_runs[(command_id, idx)] for idx in range(repeat)]
+        runs = [offline_run(engine, image, profile, command) for _ in range(repeat)]
         left += [line for run in runs for line in run.pop("left") if line not in after_install]
         codes = [run["exit"] for run in runs]
         results[command_id] = {"command": command["command"], "runs": runs}
@@ -287,8 +266,6 @@ def main() -> int:
     parser.add_argument("--commit", help="the commit to check at (default: the tip of the branch)")
     parser.add_argument("--branch", help="the branch whose tip to check (default: the one the repository's HEAD names)")
     parser.add_argument("--repeat", type=int, default=1, help="run each command this many times (default 1)")
-    parser.add_argument("--jobs", type=int, help="command runs at once (default: what the engine's CPUs and "
-                                                 "memory hold, at most 8)")
     parser.add_argument("--fresh", action="store_true", help="reinstall even when an unchanged installed image exists")
     parser.add_argument("--plan", action="store_true", help="print the steps; run nothing")
     parser.add_argument("--clean", action="store_true", help="remove the installed images kept for this "
@@ -328,7 +305,7 @@ def main() -> int:
     engine = find_engine(args.engine)
     try:
         outcome = check(engine, relai_dir, args.key, profile, git_dir, commit, max(1, args.repeat),
-                        fresh=args.fresh, jobs=args.jobs)
+                        fresh=args.fresh)
     except RuntimeError as exc:
         print(f"FAIL {args.key}: {exc}")
         return 1

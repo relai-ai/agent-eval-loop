@@ -581,15 +581,42 @@ class ScreeningTest(unittest.TestCase):
             if cmd[:3] == ["git", "clone", "-q"]:
                 calls.append(cmd)
             return real_run(cmd, *args, **kwargs)
-        cache_file = self.tmp / "bundle-cache.json"
-        checker.bundle_cache_path = lambda: cache_file
-        with unittest.mock.patch.object(checker.subprocess, "run", side_effect=spy_run):
-            first = checker.bundle_contents(bundle, [self.src["fix"]])
-            second = checker.bundle_contents(bundle, [self.src["fix"]])
-            third = checker.bundle_contents(bundle, [self.src["start"]])
+        xdg = self.tmp / "xdg"
+        with unittest.mock.patch.dict("os.environ", {"XDG_CACHE_HOME": str(xdg)}):
+            cache_file = checker.bundle_cache_path()
+            self.assertEqual(cache_file, xdg / "relai" / "bundle-checks.json")
+            self.assertEqual(cache_file.parent.stat().st_mode & 0o777, 0o700)
+            with unittest.mock.patch.object(checker.subprocess, "run", side_effect=spy_run):
+                first = checker.bundle_contents(bundle, [self.src["fix"]])
+                second = checker.bundle_contents(bundle, [self.src["fix"]])
+                third = checker.bundle_contents(bundle, [self.src["start"]])
         self.assertEqual(first, second)
         self.assertEqual((first[0], third[0]), ([], [self.src["start"]]))
         self.assertEqual(len(calls), 2, "identical bundle and commit query skips cloning the second time")
+        self.assertEqual(cache_file.stat().st_mode & 0o777, 0o600)
+
+        forged = json.loads(cache_file.read_text())
+        for key in forged:
+            if key.endswith(self.src["start"]):
+                forged[key] = [[], ["forged"], [], []]
+        cache_file.write_text(json.dumps(forged))
+        cache_file.chmod(0o644)
+        self.assertEqual(checker.read_bundle_cache(cache_file), {}, "world-readable cache file is ignored")
+        cache_file.chmod(0o600)
+        fake_stat = type("FakeStat", (), {"st_mode": cache_file.stat().st_mode, "st_uid": os.getuid() + 1})()
+        with unittest.mock.patch.object(checker.os, "fstat", return_value=fake_stat):
+            self.assertEqual(checker.read_bundle_cache(cache_file), {}, "another user's cache file is ignored")
+        cache_file.parent.chmod(0o755)
+        self.assertEqual(checker.read_bundle_cache(cache_file), {}, "shared parent directory is ignored")
+        cache_file.parent.chmod(0o700)
+        target = self.tmp / "outside.json"
+        target.write_text(json.dumps(forged))
+        target.chmod(0o600)
+        cache_file.unlink()
+        cache_file.symlink_to(target)
+        self.assertEqual(checker.read_bundle_cache(cache_file), {}, "symlink cache file is ignored")
+        checker.write_bundle_cache(cache_file, "k", [[], [], [], []])
+        self.assertEqual(json.loads(target.read_text()), forged, "writing never follows a symlink")
 
     def test_check_task_notes_what_an_instruction_gives_away_and_a_changed_profile(self):
         task = fill_task(self.project, self.src, make_bundle(self.src, self.tmp / "repo.bundle"))

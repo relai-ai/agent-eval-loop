@@ -11,7 +11,8 @@ Each control starts a new container from the image of the task's environment/ wi
 task's CPUs and memory, changes the workspace, runs tests/test.sh as the verifier does, and compares
 /logs/verifier/reward.json with what the control expects. `reference` runs the full verifier; the other
 controls pass `--only` to `tests/test.sh` so checks outside `expect` (such as the full test suite during a
-formatting or import probe) do not run again:
+formatting or import probe) do not run again (older task copies whose `test.sh` ignores `--only` still run the
+full verifier):
 
   start           the untouched start: the primary check at its min_score.
   reference       solution/solve.sh: every code check at its max_score.
