@@ -11,8 +11,9 @@ the relevant guarantee and verify it with focused checks. Each example is standa
 | `harbor_agent.py`, `launcher.py` | `relai/harness/` | Harbor agent class and the in-container launcher that drives a conversation with your adapter |
 | `native_runner.py` | `relai/bin/` | Runs a per-trial command for each test × attempt and writes the native trial layout; not a sandbox |
 | `judge.py` | `relai/bin/` | API judge: scores each trial's judge evaluators on the host (`--self-test` shows a judge can fail) |
+| `single_call.py` | `relai/bin/` | Skeleton for single-call tests under the `improve` skill: sends instruction variants, writes a blinded copy for labeling, tallies the labels and asks why about chosen samples; rebuilding the harness's context and the model call are marked for adaptation |
 | `triage.py` | `relai/bin/`, with `judge.py` | Cheap-model triage of a large trace set (see [trace triage](../skills/discover/references/trace-triage.md)) |
 | `evaluate.py` | a task's `tests/` | Helper that writes the verifier's reward, feedback and error files |
 | `mcp_service.py` | a sidecar folder in an agent-neutral task's `environment/` | Serves a task's mock tools over MCP from `tools.json`, handlers and starting state; journals every call for the verifier |
 
-`judge.py`, `native_runner.py` and `triage.py` import `_common.py`, so they run from `relai/bin/`.
+`judge.py`, `native_runner.py`, `single_call.py` and `triage.py` import `_common.py`, so they run from `relai/bin/`.
