@@ -278,6 +278,12 @@ LEAK_MIN_BYTES = 20
 
 
 BUNDLE_NOTE_BYTES = 100 * 1024 * 1024
+BUNDLE_CACHE_LIMIT = 256
+
+
+def bundle_cache_path() -> Path:
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    return Path(tempfile.gettempdir()) / f"relai-bundle-checks-{uid}.json"
 
 
 def nested_eval_state(clone: Path, head: str) -> tuple[list[str], list[str]]:
@@ -300,6 +306,18 @@ def nested_eval_state(clone: Path, head: str) -> tuple[list[str], list[str]]:
 def bundle_contents(bundle: Path, commits: list[str]) -> tuple[list[str], list[str], list[str], list[str]]:
     """(present, heads, eval dirs, bundles): which of these commits a clone of the bundle contains, its heads,
     and any RELAI state or git bundles in the heads' trees."""
+    cache_file = bundle_cache_path()
+    cache_key = None
+    try:
+        with bundle.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        cache_key = f"{digest}:{','.join(commits)}"
+        if cache_file.is_file() and not cache_file.is_symlink():
+            cached = json.loads(cache_file.read_text(encoding="utf-8")).get(cache_key)
+            if isinstance(cached, list) and len(cached) == 4:
+                return cached[0], cached[1], cached[2], cached[3]
+    except (OSError, ValueError, AttributeError):
+        cache_key = None
     listed = subprocess.run(["git", "bundle", "list-heads", str(bundle)], capture_output=True, text=True)
     heads = [line.split()[0] for line in listed.stdout.splitlines() if line.strip()]
     with tempfile.TemporaryDirectory(prefix="relai-bundle-check-") as tmp:
@@ -314,6 +332,25 @@ def bundle_contents(bundle: Path, commits: list[str]) -> tuple[list[str], list[s
             found = nested_eval_state(clone, head)
             eval_dirs += [d for d in found[0] if d not in eval_dirs]
             bundles += [b for b in found[1] if b not in bundles]
+    if cache_key and not cache_file.is_symlink():
+        try:
+            existing = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.is_file() else {}
+            if not isinstance(existing, dict):
+                existing = {}
+            existing.pop(cache_key, None)
+            existing[cache_key] = [present, heads, eval_dirs, bundles]
+            while len(existing) > BUNDLE_CACHE_LIMIT:
+                existing.pop(next(iter(existing)))
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=cache_file.parent,
+                                             prefix=".relai-bundle-", delete=False) as temp:
+                json.dump(existing, temp)
+                temp_path = Path(temp.name)
+            if not cache_file.is_symlink():
+                temp_path.replace(cache_file)
+            else:
+                temp_path.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
     return present, heads, eval_dirs, bundles
 
 
@@ -606,16 +643,18 @@ def check_coding(task: Path, config: dict, relai_dir: Path, report: Report) -> N
         report.error("tests/test.sh must clear /logs/verifier and run verify.py isolated (python3 -I -S), as the "
                      "plugin's verifier test.sh does: the agent can write there before the verifier runs")
 
-    hidden_files = {}
+    hidden_files, hidden_sizes = {}, set()
     for folder in (tests_dir, task / "solution"):
         for path in walk_files(folder, JUNK_DIRS) if folder.is_dir() else []:
             if (not path.is_relative_to(tests_dir / "protected") and not path.is_relative_to(tests_dir / "setup")
-                    and path.name != "coding_checks.py"
-                    and path.stat().st_size >= LEAK_MIN_BYTES):
-                hidden_files[file_sha256(path)] = path.relative_to(task).as_posix()
+                    and path.name != "coding_checks.py"):
+                size = path.stat().st_size
+                if size >= LEAK_MIN_BYTES:
+                    hidden_files[file_sha256(path)] = path.relative_to(task).as_posix()
+                    hidden_sizes.add(size)
     visible = [*(walk_files(env_dir, JUNK_DIRS) if env_dir.is_dir() else []), task / "instruction.md"]
     for path in visible:
-        if path.is_file() and path.stat().st_size >= LEAK_MIN_BYTES and (match := hidden_files.get(file_sha256(path))):
+        if path.is_file() and path.stat().st_size in hidden_sizes and (match := hidden_files.get(file_sha256(path))):
             report.error(f"{path.relative_to(task)} is a copy of {match}, which the agent must not see")
     if fix and (task / "instruction.md").is_file() and fix[:7] in (task / "instruction.md").read_text(errors="ignore"):
         report.error("instruction.md mentions the fix commit")

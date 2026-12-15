@@ -520,7 +520,76 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual([run["exit"] for run in outcome["commands"]["flaky"]["runs"]], [1, 0])
         self.assertEqual(outcome["left_by_install"], ["?? installed.marker"])
         self.assertEqual(outcome["left_by_commands"], ["!! .lint_cache/"])
-        self.assertEqual(self.engine.networks, [True] + [False] * 7)
+        self.assertEqual(self.engine.networks, [True] + [False] * 6)
+        self.engine.networks.clear()
+        self.profile('[commands]\nlint = { command = "true" }\n')
+        profile2, _ = self.repo_profile.load_profile(self.project.relai, "calc")
+        again = self.repo_profile.check(self.engine, self.project.relai, "calc", profile2, git_dir, self.src["fix"],
+                                        repeat=1)
+        self.assertEqual(again["left_by_install"], ["?? installed.marker"])
+        self.assertEqual(self.engine.networks, [False], "unchanged install inputs reuse the kept image")
+        self.engine.networks.clear()
+        self.repo_profile.check(self.engine, self.project.relai, "calc", profile2, git_dir, self.src["fix"],
+                                repeat=1, fresh=True)
+        self.assertEqual(self.engine.networks, [True, False], "fresh=True reinstalls")
+
+    @unittest.skipUnless(have_pytest(), "pytest is not installed")
+    def test_replay_and_scaffold_handle_several_candidates_with_minimal_overlays(self):
+        repo = self.src["repo"]
+        (repo / "calc.py").write_text(CALC + "\n\ndef square(x):\n    return x * x\n")
+        (repo / "tests" / "test_square.py").write_text(
+            "from calc import square\n\n\ndef test_square():\n    assert square(3) == 9\n")
+        sh(repo, "git", "add", "-A")
+        sh(repo, "git", "commit", "-qm", "Add square (#13)")
+        self.profile()
+        self.run_screen("inventory")
+        overlays = []
+        real_copy = self.engine.copy
+
+        def spy_copy(name, source, dest):
+            src = Path(source)
+            if src.name in ("fix", "start"):
+                overlays.append(sorted(p.relative_to(src).as_posix() for p in src.rglob("*")))
+            real_copy(name, source, dest)
+        self.engine.copy = spy_copy
+        args = Namespace(key="calc", id=["pr-12", "pr-13"], attempt=None, jobs=1, engine=None)
+        self.assertEqual(self.screen.replay(args, self.project.relai), 0)
+        self.assertTrue(all(".git" not in paths and "README.md" not in paths for paths in overlays), overlays)
+        states = {c["id"]: c["state"] for c in self.record()["candidates"]}
+        self.assertEqual(states, {"pr-12": "replayed", "pr-13": "replayed"})
+        refused = self.run_screen("replay", "pr-12", "pr-13", "--attempt", self.src["start"])
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("--attempt applies to one candidate", refused.stderr)
+        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
+        made = self.scaffold("pr-12", "pr-13", "--verifier", str(verifier), "--jobs", "2")
+        self.assertEqual(made.returncode, 0, made.stderr)
+        for task_id in ("calc--pr-12", "calc--pr-13"):
+            self.assertTrue((self.project.relai / "tests" / task_id / "task.toml").is_file())
+        recorded_tasks = {c["id"]: c.get("task") for c in self.record()["candidates"]}
+        self.assertEqual(recorded_tasks, {"pr-12": "calc--pr-12", "pr-13": "calc--pr-13"})
+
+    def test_bundle_contents_reuses_verified_bundle_by_hash_without_repo_writes(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("relai_check_task_cache", TEMPLATE / "bin" / "check_task.py")
+        checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checker)
+        bundle = make_bundle(self.src, self.tmp / "cached.bundle")
+        calls = []
+        real_run = checker.subprocess.run
+
+        def spy_run(cmd, *args, **kwargs):
+            if cmd[:3] == ["git", "clone", "-q"]:
+                calls.append(cmd)
+            return real_run(cmd, *args, **kwargs)
+        cache_file = self.tmp / "bundle-cache.json"
+        checker.bundle_cache_path = lambda: cache_file
+        with unittest.mock.patch.object(checker.subprocess, "run", side_effect=spy_run):
+            first = checker.bundle_contents(bundle, [self.src["fix"]])
+            second = checker.bundle_contents(bundle, [self.src["fix"]])
+            third = checker.bundle_contents(bundle, [self.src["start"]])
+        self.assertEqual(first, second)
+        self.assertEqual((first[0], third[0]), ([], [self.src["start"]]))
+        self.assertEqual(len(calls), 2, "identical bundle and commit query skips cloning the second time")
 
     def test_check_task_notes_what_an_instruction_gives_away_and_a_changed_profile(self):
         task = fill_task(self.project, self.src, make_bundle(self.src, self.tmp / "repo.bundle"))

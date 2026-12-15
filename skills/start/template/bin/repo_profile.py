@@ -3,7 +3,7 @@
 
 Usage:
   python3 relai/bin/repo_profile.py <repo key> [--commit REV | --branch NAME] [--repeat N] [--plan]
-          [--engine docker|podman]
+          [--jobs N] [--fresh] [--engine docker|podman]
   python3 relai/bin/repo_profile.py <repo key> --clean
 
 A profile is relai/repos/<key>/profile.toml (docs/files.md, *A repository profile*): what every coding task
@@ -34,7 +34,8 @@ profile's base image (by content, so a tag that moved counts as changed; for a p
 files beside it), [env], install, workspace and user are unchanged and the commit is the same. When the
 profile lists install_files (the files install reads, such as a lockfile and its manifest), an image is
 reused for any commit where those files are identical, and replay first removes from the workspace every
-file the image's commit tracks that the replayed tree does not hold. This check always installs again. At most 3 images are kept per
+file the image's commit tracks that the replayed tree does not hold. This check reuses a kept image while
+those inputs are unchanged; --fresh installs again. At most 3 images are kept per
 repository, listed in relai/work/screening/<key>/prepared.json; --clean removes them. Install and the
 commands are the repository's own code: they run only inside the container.
 """
@@ -51,12 +52,13 @@ import sys
 import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import REPO_KEY_RE, dir_digest, evals_config, exit_on_sigterm, fail, load_json, load_profile, profile_digest, profile_dir, relai_root, repo_root
-from controls import Engine, find_engine
+from controls import Engine, Stoppable, default_jobs, find_engine
 
 INSTALL_TIMEOUT = 3600
 KEPT_IMAGES = 3
@@ -157,8 +159,10 @@ def installed(engine: Engine, relai_dir: Path, key: str, profile: dict, git_dir:
         kept = [entry for entry in (load_json(path) if path.is_file() else []) if engine.has_image(entry["image"])]
         match = next((entry for entry in kept if entry["key"] == wanted), None)
         if match and not fresh:
-            return match["image"], match["commit"], {"exit": 0, "seconds": 0.0, "output_tail": "",
-                                                     "reused_from": match["at"]}
+            reused = {"exit": 0, "seconds": 0.0, "output_tail": "", "reused_from": match["at"]}
+            if "left" in match:
+                reused["left"] = list(match["left"])
+            return match["image"], match["commit"], reused
         scratch = Path(tempfile.mkdtemp(prefix="relai-install-"))
         try:
             checkout(git_dir, commit, scratch / "tree")
@@ -168,7 +172,7 @@ def installed(engine: Engine, relai_dir: Path, key: str, profile: dict, git_dir:
         if match:
             engine.remove_image(match["image"])
             kept.remove(match)
-        kept.append({"key": wanted, "image": image, "commit": commit,
+        kept.append({"key": wanted, "image": image, "commit": commit, "left": result.get("left", []),
                      "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
         for entry in kept[:-KEPT_IMAGES]:
             engine.remove_image(entry["image"])
@@ -202,6 +206,11 @@ def prepare(engine: Engine, relai_dir: Path, key: str, profile: dict, tree: Path
             result = {"exit": code, "seconds": round(time.monotonic() - began, 1), "output_tail": output.strip()[-800:]}
             if code != 0:
                 raise RuntimeError(f"install failed (exit {code}): {output.strip()[-600:]}")
+        code, listed = engine.run(name, "git status --porcelain --ignored", user=user, workdir=workspace)
+        if code != 0:
+            raise RuntimeError(f"`git status` failed in the container (exit {code}); the image needs git: "
+                               f"{listed.strip()[-300:]}")
+        result["left"] = [line for line in listed.splitlines() if line.strip()]
         tag = f"relai-prepared-{key.lower()}:{uuid.uuid4().hex[:12]}"
         engine.commit(name, tag)
         return tag, result
@@ -233,12 +242,34 @@ def offline_run(engine: Engine, image: str, profile: dict, command: dict | None)
         engine.remove(name)
 
 
-def check(engine: Engine, relai_dir: Path, key: str, profile: dict, git_dir: Path, commit: str, repeat: int) -> dict:
-    image, _, install = installed(engine, relai_dir, key, profile, git_dir, commit, fresh=True)
+def check(engine: Engine, relai_dir: Path, key: str, profile: dict, git_dir: Path, commit: str, repeat: int,
+          fresh: bool = False, jobs: int | None = None) -> dict:
+    image, _, install = installed(engine, relai_dir, key, profile, git_dir, commit, fresh=fresh)
+    install = dict(install)
+    after_install = install.pop("left") if "left" in install else offline_run(engine, image, profile, None)["left"]
+    at_once = jobs if jobs and jobs > 0 else (
+        default_jobs(engine, {"cpus": None, "memory_mb": None}) if isinstance(engine, Engine) else 1)
+    planned = [(cid, idx, cmd) for cid, cmd in profile["commands"].items() for idx in range(repeat)]
+    raw_runs: dict[tuple[str, int], dict] = {}
+    if at_once <= 1 or len(planned) <= 1:
+        for cid, idx, cmd in planned:
+            raw_runs[(cid, idx)] = offline_run(engine, image, profile, cmd)
+    else:
+        stoppable = Stoppable(engine)
+        pool = ThreadPoolExecutor(max_workers=min(len(planned), at_once))
+        try:
+            futures = {pool.submit(offline_run, stoppable, image, profile, cmd): (cid, idx)
+                       for cid, idx, cmd in planned}
+            for future in futures:
+                raw_runs[futures[future]] = future.result()
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            stoppable.stop()
+            raise
+        pool.shutdown()
     results, failed, left = {}, [], []
-    after_install = offline_run(engine, image, profile, None)["left"]
     for command_id, command in profile["commands"].items():
-        runs = [offline_run(engine, image, profile, command) for _ in range(repeat)]
+        runs = [raw_runs[(command_id, idx)] for idx in range(repeat)]
         left += [line for run in runs for line in run.pop("left") if line not in after_install]
         codes = [run["exit"] for run in runs]
         results[command_id] = {"command": command["command"], "runs": runs}
@@ -256,6 +287,9 @@ def main() -> int:
     parser.add_argument("--commit", help="the commit to check at (default: the tip of the branch)")
     parser.add_argument("--branch", help="the branch whose tip to check (default: the one the repository's HEAD names)")
     parser.add_argument("--repeat", type=int, default=1, help="run each command this many times (default 1)")
+    parser.add_argument("--jobs", type=int, help="command runs at once (default: what the engine's CPUs and "
+                                                 "memory hold, at most 8)")
+    parser.add_argument("--fresh", action="store_true", help="reinstall even when an unchanged installed image exists")
     parser.add_argument("--plan", action="store_true", help="print the steps; run nothing")
     parser.add_argument("--clean", action="store_true", help="remove the installed images kept for this "
                                                              "repository; run nothing else")
@@ -293,7 +327,8 @@ def main() -> int:
         fail(str(exc))
     engine = find_engine(args.engine)
     try:
-        outcome = check(engine, relai_dir, args.key, profile, git_dir, commit, max(1, args.repeat))
+        outcome = check(engine, relai_dir, args.key, profile, git_dir, commit, max(1, args.repeat),
+                        fresh=args.fresh, jobs=args.jobs)
     except RuntimeError as exc:
         print(f"FAIL {args.key}: {exc}")
         return 1

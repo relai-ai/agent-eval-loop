@@ -9,7 +9,9 @@ Usage:
 
 Each control starts a new container from the image of the task's environment/ with no network and the
 task's CPUs and memory, changes the workspace, runs tests/test.sh as the verifier does, and compares
-/logs/verifier/reward.json with what the control expects:
+/logs/verifier/reward.json with what the control expects. `reference` runs the full verifier; the other
+controls pass `--only` to `tests/test.sh` so checks outside `expect` (such as the full test suite during a
+formatting or import probe) do not run again:
 
   start           the untouched start: the primary check at its min_score.
   reference       solution/solve.sh: every code check at its max_score.
@@ -49,10 +51,11 @@ the same installed state (the task's start commit, or one whose install_files ar
 takes that result and does not run the command again; --fresh runs it.
 
 A control that passed before is not run again while everything it reads is unchanged: environment/, the
-settings and scores it uses from task.toml, and for its own steps tests/, solution/ and its patch. The record
-marks it "reused" with the time it ran. So after an edit to instruction.md no control runs again, and after
-an edit to solution/ only the controls that apply it do. A failed control always runs again, and --fresh
-runs every control.
+settings and scores it uses from task.toml, and for its own steps the code files under tests/ (judge rubrics
+under tests/judges/ are ignored unless verify.py names them), solution/ and its patch. The record
+marks it "reused" with the time it ran. So after an edit to instruction.md or a judge rubric no control runs
+again, and after an edit to solution/ only the controls that apply it do. A failed control always runs again,
+and --fresh rebuilds the task image and runs every control.
 
 --plan prints each control and the shell commands it runs, and runs nothing. Otherwise it writes
 relai/work/controls/<test key>.json with the task's digest and every control's scores and verdict, which
@@ -83,9 +86,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (
-    HIDING_METHODS, controls_record, declared_evaluators, dir_digest, exit_on_sigterm, fail, glob_regex, load_controls,
-    load_json, load_profile, load_toml, profile_digest,
-    relai_root, test_key,
+    HIDING_METHODS, JUNK_DIRS, controls_record, declared_evaluators, dir_digest, exit_on_sigterm, fail, glob_regex,
+    load_controls, load_json, load_profile, load_toml, profile_digest, relai_root, test_key, walk_files,
 )
 
 FIRST_COMMAND_TIMEOUT = 300
@@ -250,7 +252,7 @@ def plan(task: Path) -> tuple[dict, list[dict]]:
                 "memory_mb": (toml.get("environment") or {}).get("memory_mb"),
                 "guarded": list(params.get("protected") or []) + list(params.get("restore") or [])}
     controls = [{"id": "start", "expect": {primary: low.get(primary, 0.0)}},
-                {"id": "reference", "solve": True, "expect": high}]
+                {"id": "reference", "solve": True, "full": True, "expect": high}]
     first = config.get("first_command") or {}
     command = first.get("command") or (params.get("suite") or {}).get("command")
     if command:
@@ -323,11 +325,22 @@ def run_control(engine: Engine, image: str, task: Path, settings: dict, control:
             if code != 0:
                 return {"id": control["id"], "ok": False, "detail": f"{label} failed (exit {code}): "
                         f"{output.strip()[-400:]}", "seconds": round(time.monotonic() - began, 1)}
-        code, output = engine.run(name, "bash /tests/test.sh", timeout=7200)
+        only = "" if control.get("full") or not control.get("expect") else (
+            " --only " + shlex.quote(",".join(sorted(control["expect"]))))
+        code, output = engine.run(name, f"bash /tests/test.sh{only}", timeout=7200)
         _, reward = engine.run(name, "cat /logs/verifier/reward.json")
         try:
             scores = json.loads(reward)
         except ValueError:
+            scores = None
+        if only and isinstance(scores, dict) and any(ev_id not in scores for ev_id in control["expect"]):
+            code, output = engine.run(name, "bash /tests/test.sh", timeout=7200)
+            _, reward = engine.run(name, "cat /logs/verifier/reward.json")
+            try:
+                scores = json.loads(reward)
+            except ValueError:
+                scores = None
+        if not isinstance(scores, dict):
             return {"id": control["id"], "ok": False, "detail": f"no reward.json (test.sh exit {code}): "
                     f"{output.strip()[-400:]}", "seconds": round(time.monotonic() - began, 1)}
         ok, misses = verdict(control["expect"], scores)
@@ -374,10 +387,24 @@ class Stoppable:
             self.remove(name)
 
 
+def tests_digest(task: Path) -> str:
+    """Digest of task/tests/, skipping tests/judges/ unless verify.py mentions judges."""
+    root = task / "tests"
+    verify = root / "verify.py"
+    skip_judges = not (verify.is_file() and "judges" in verify.read_text(encoding="utf-8", errors="ignore"))
+    digest = hashlib.sha256()
+    for path in walk_files(root, JUNK_DIRS | ({"judges"} if skip_judges else set())):
+        rel = path.relative_to(root).as_posix()
+        digest.update(rel.encode() + b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def control_keys(task: Path, settings: dict, controls: list[dict]) -> dict:
     """For each control id, a digest of everything that control reads, so an unchanged control can be reused."""
     shared = {"environment": dir_digest(task / "environment", frozenset()), "settings": settings}
-    tests = dir_digest(task / "tests", frozenset())
+    tests = tests_digest(task)
     solution = dir_digest(task / "solution", frozenset()) if (task / "solution").is_dir() else None
     keys = {}
     for control in controls:
@@ -559,11 +586,17 @@ def main() -> int:
     engine, ran = None, {}
     if jobs:
         engine = find_engine(args.engine)
-        for state in states:
-            if any(job[2] == state["task"] for job in jobs):
-                engine.build(state["task"] / "environment", state["image"])
         at_once = args.jobs if args.jobs and args.jobs > 0 else min(
             default_jobs(engine, state["settings"]) for state in states)
+        builds = [(state["task"] / "environment", state["image"]) for state in states
+                  if any(job[2] == state["task"] for job in jobs)
+                  and (args.fresh or not engine.has_image(state["image"]))]
+        if len(builds) == 1:
+            engine.build(*builds[0])
+        elif builds:
+            with ThreadPoolExecutor(max_workers=min(len(builds), max(1, at_once))) as pool:
+                for future in [pool.submit(engine.build, context, tag) for context, tag in builds]:
+                    future.result()
         ran = run_controls(engine, jobs, at_once, report)
     failed_tasks = 0
     for state in states:

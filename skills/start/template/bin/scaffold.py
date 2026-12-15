@@ -4,7 +4,7 @@
 Usage:
   python3 relai/bin/scaffold.py <repo key> <candidate id> [<candidate id> ...]
           (--like relai/tests/<task> | --verifier DIR)
-          [--id TASK_ID]
+          [--id TASK_ID] [--jobs N]
 
 It reads the candidate from relai/records/eval/screening/<key>.json (screen.py) and the profile from
 relai/repos/<key>/profile.toml, and writes relai/tests/<task id>/ (default id: <key>--<candidate id>), which
@@ -46,7 +46,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -55,6 +57,8 @@ from repo_profile import git, source_repo
 from screen import PATCH_OPTIONS, find, record
 
 TASK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+DEFAULT_JOBS = 4
+_RENAME_LOCK = threading.Lock()
 PER_TASK_PARAMS = ("hidden_tests", "start_commit", "protected_manifest")
 LEFT = [
     "instruction.md: the developer's request (task-format.md, step 4)",
@@ -163,9 +167,9 @@ def minimal_task_toml(with_suite: bool, user: str) -> str:
 
 
 def scaffold(relai_dir: Path, key: str, candidate_id: str, task_id: str, like: Path | None,
-             verifier: Path) -> int:
-    """Write one task; returns 1 when the protected snapshot could not be made. Raises RuntimeError and leaves
-    nothing behind when the task cannot be written."""
+             verifier: Path, quiet: bool = False) -> tuple[int, str]:
+    """Write one task; returns (exit code, report). Raises RuntimeError and leaves nothing behind when the task
+    cannot be written."""
     args = argparse.Namespace(key=key)
     if not TASK_ID_RE.match(task_id):
         raise RuntimeError(f"{task_id!r} is not a task id (lowercase letters, digits, dots, dashes, underscores)")
@@ -176,7 +180,12 @@ def scaffold(relai_dir: Path, key: str, candidate_id: str, task_id: str, like: P
     if problems:
         raise RuntimeError("; ".join(problems))
     with record(relai_dir, args.key, write=False) as data:
-        candidate = dict(find(data, candidate_id))
+        for entry in data["candidates"]:
+            if entry["id"] == candidate_id:
+                candidate = dict(entry)
+                break
+        else:
+            raise RuntimeError(f"no candidate {candidate_id!r} in the record of {data['repo']}")
     tests = [path for path in candidate["tests"] if path not in candidate["deleted_tests"]
              and is_test_path(path, profile["replay_globs"])]
     if not tests or not profile.get("replay"):
@@ -256,16 +265,21 @@ def scaffold(relai_dir: Path, key: str, candidate_id: str, task_id: str, like: P
         write(task / "instruction.md", "TODO: the developer's request.\n")
         write(task / "README.md", f"# {task_id}\n\nWritten by `scaffold.py` from candidate `{candidate['id']}` of "
               f"`{args.key}`" + (f", sharing files with `{like.name}`" if like else "") + f".\n\nLeft to write:\n\n{todo}\n{cases}")
-        task.rename(final)
+        with _RENAME_LOCK:
+            if final.exists():
+                raise RuntimeError(f"{final} already exists; scaffold.py writes only a new task")
+            task.rename(final)
         with record(relai_dir, args.key) as data:
             find(data, candidate_id)["task"] = task_id
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         raise RuntimeError(str(exc)) from exc
     finally:
         shutil.rmtree(task, ignore_errors=True)
-    print(f"wrote {final}" + (f", sharing files with {like.name}" if like else ""))
-    print("left to write:\n" + "\n".join(f"  {item}" for item in left))
-    return 1 if protected.returncode != 0 else 0
+    summary = (f"wrote {final}" + (f", sharing files with {like.name}" if like else "")
+               + "\nleft to write:\n" + "\n".join(f"  {item}" for item in left))
+    if not quiet:
+        print(summary)
+    return (1 if protected.returncode != 0 else 0), summary
 
 
 def main() -> int:
@@ -275,6 +289,7 @@ def main() -> int:
     parser.add_argument("--like", help="a validated task from the same repository to copy shared files from")
     parser.add_argument("--verifier", help="the folder holding coding_checks.py and test.sh, when --like is absent")
     parser.add_argument("--id", help="the new task's id, with one candidate (default: <key>--<candidate id>)")
+    parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS, help="candidates to scaffold at once (default 4)")
     parser.add_argument("--relai-dir")
     args = parser.parse_args()
     relai_dir = relai_root(args.relai_dir)
@@ -289,16 +304,35 @@ def main() -> int:
     if like and not (like / "task.toml").is_file():
         fail(f"{like} is not a task directory")
     worst, refused = 0, []
-    for candidate_id in args.candidate:
+    workers = min(len(args.candidate), max(1, args.jobs or 1))
+    if workers > 1:
         try:
-            worst = max(worst, scaffold(relai_dir, args.key, candidate_id, args.id or f"{args.key}--{candidate_id}",
-                                        like, verifier))
+            source_repo(relai_dir, args.key, fetch=False)
+        except RuntimeError:
+            pass
+
+    def build_one(candidate_id: str) -> tuple[str, int | None, str]:
+        try:
+            code, summary = scaffold(relai_dir, args.key, candidate_id, args.id or f"{args.key}--{candidate_id}",
+                                     like, verifier, quiet=True)
+            return candidate_id, code, summary
         except RuntimeError as exc:
-            refused.append(candidate_id)
-            print(f"error: {candidate_id}: {exc}; wrote nothing for it", file=sys.stderr)
+            return candidate_id, None, f"error: {candidate_id}: {exc}; wrote nothing for {candidate_id}"
         except SystemExit as exc:
+            return candidate_id, None, f"{exc}; wrote nothing for {candidate_id}"
+
+    if workers <= 1:
+        built = [build_one(candidate_id) for candidate_id in args.candidate]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            built = list(pool.map(build_one, args.candidate))
+    for candidate_id, code, message in built:
+        if code is None:
             refused.append(candidate_id)
-            print(f"{exc}; wrote nothing for {candidate_id}", file=sys.stderr)
+            print(message, file=sys.stderr)
+        else:
+            worst = max(worst, code)
+            print(message)
     return 2 if refused else worst
 
 

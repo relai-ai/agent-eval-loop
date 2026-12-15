@@ -44,4 +44,8 @@ for dir in /proc/[0-9]*; do
 done
 rm -f /logs/verifier/reward.json /logs/verifier/reward.txt /logs/verifier/feedback.json \
       /logs/verifier/errors.json /logs/verifier/facts.json /logs/verifier/diff.patch
+unset RELAI_ONLY_EVALUATORS
+if [ "${1:-}" = "--only" ] && [ -n "${2:-}" ]; then
+  export RELAI_ONLY_EVALUATORS="$2"
+fi
 exec python3 -I -S -B -c 'import runpy, sys; sys.path.append("/tests"); runpy.run_path("/tests/verify.py", run_name="__main__")'

@@ -5,7 +5,8 @@ Usage:
   python3 relai/bin/screen.py <repo key> inventory [--since DATE] [--until DATE] [--max-files N] [--branch NAME]
           [--no-fetch]
   python3 relai/bin/screen.py <repo key> add --start REV --fix REV [--id ID] [--ref TEXT]
-  python3 relai/bin/screen.py <repo key> replay <id> [--attempt REV ...] [--engine docker|podman]
+  python3 relai/bin/screen.py <repo key> replay <id> [<id> ...] [--attempt REV ...] [--jobs N]
+          [--engine docker|podman]
   python3 relai/bin/screen.py <repo key> case <id> --behavior TEXT --determined-by WHERE --evidence TEXT
           [--resolution stated-in-request|case-dropped] [--number N]
   python3 relai/bin/screen.py <repo key> verdict <id> keep|reserve|drop --reason TEXT [--by WHO]
@@ -50,20 +51,23 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import DEFAULT_TEST_GLOBS, REPO_KEY_RE, exit_on_sigterm, fail, is_test_path, load_json, load_profile, relai_root
-from controls import find_engine
+from controls import Engine, Stoppable, default_jobs, find_engine
 from repo_profile import branch_tip, checkout, git, installed, source_repo
 
 DETERMINED_BY = ("request", "docs", "existing-test", "start-code", "review", "nothing")
@@ -87,6 +91,9 @@ def record_path(relai_dir: Path, key: str) -> Path:
     return relai_dir / "records" / "eval" / "screening" / f"{key}.json"
 
 
+_RECORD_LOCK = threading.Lock()
+
+
 @contextmanager
 def record(relai_dir: Path, key: str, write: bool = True):
     """The screening record, locked while a command reads or changes it."""
@@ -94,7 +101,7 @@ def record(relai_dir: Path, key: str, write: bool = True):
     lock_path = relai_dir / "work" / "screening" / key / "record.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     import fcntl
-    with open(lock_path, "w") as lock:
+    with _RECORD_LOCK, open(lock_path, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = load_json(path) if path.is_file() else {"repo": key, "scans": [], "candidates": []}
         yield data
@@ -130,12 +137,46 @@ def changed(git_dir: Path, start: str, fix: str) -> list[tuple[str, str, int]]:
     return out
 
 
-def describe(git_dir: Path, start: str, fix: str, globs: list[str]) -> dict:
-    files = changed(git_dir, start, fix)
+def shape_from_files(files: list[tuple[str, str, int]], globs: list[str]) -> dict:
     return {"tests": sorted(path for _, path, _ in files if is_test_path(path, globs)),
             "deleted_tests": sorted(path for status, path, _ in files if status == "D" and is_test_path(path, globs)),
             "sources": sorted(path for _, path, _ in files if not is_test_path(path, globs)),
             "lines": sum(count for _, _, count in files)}
+
+
+def describe(git_dir: Path, start: str, fix: str, globs: list[str]) -> dict:
+    return shape_from_files(changed(git_dir, start, fix), globs)
+
+
+def scanned_changes(git_dir: Path, head: str, span: list[str]) -> list[tuple[str, str, str, str, list]]:
+    """Every first-parent commit on head in one git log call, with its changed files against its first parent."""
+    tokens = git("log", "-z", "--first-parent", "-m", "--no-renames", "--raw", "--numstat",
+                 "--format=%x00COMMIT%x1f%H%x1f%P%x1f%cI%x1f%s%x00", *span, head, cwd=git_dir).split("\0")
+    commits, current, statuses, lines, index = [], None, [], {}, 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token.startswith("COMMIT\x1f"):
+            if current is not None:
+                commits.append((*current, [(status, path, lines.get(path, 0)) for status, path in statuses]))
+            _, fix, parents, date, subject = token.split("\x1f", 4)
+            current, statuses, lines = (fix, parents, date, subject), [], {}
+            index += 1
+            continue
+        cleaned = token.lstrip("\n")
+        if cleaned.startswith(":"):
+            parts = cleaned.split()
+            if len(parts) >= 5 and index + 1 < len(tokens):
+                statuses.append((parts[4][0], tokens[index + 1]))
+                index += 2
+                continue
+        elif "\t" in cleaned:
+            parts = cleaned.split("\t", 2)
+            if len(parts) == 3 and parts[2]:
+                lines[parts[2]] = sum(int(n) for n in parts[:2] if n.isdigit())
+        index += 1
+    if current is not None:
+        commits.append((*current, [(status, path, lines.get(path, 0)) for status, path in statuses]))
+    return commits
 
 
 def reference(subject: str) -> str | None:
@@ -161,15 +202,12 @@ def inventory(args, relai_dir: Path) -> int:
     span = [f"--since={args.since}"] if args.since else []
     span += [f"--until={args.until}"] if args.until else []
     branch, head = branch_tip(relai_dir, args.key, git_dir, args.branch)
-    log = git("log", "-z", "--first-parent", "--format=%H%x1f%P%x1f%cI%x1f%s", *span, head, cwd=git_dir)
+    commits = scanned_changes(git_dir, head, span)
     counts = {"scanned": 0, "added": 0, "already_recorded": 0, "no_tests": 0, "only_tests": 0, "too_many_files": 0}
     with record(relai_dir, args.key) as data:
         known = {candidate["fix"] for candidate in data["candidates"]}
         taken = {candidate["id"] for candidate in data["candidates"]}
-        for line in log.split("\0"):
-            if not line.strip():
-                continue
-            fix, parents, date, subject = line.strip("\n").split("\x1f", 3)
+        for fix, parents, date, subject, files in commits:
             if not parents:
                 continue
             counts["scanned"] += 1
@@ -177,7 +215,7 @@ def inventory(args, relai_dir: Path) -> int:
                 counts["already_recorded"] += 1
                 continue
             start = parents.split()[0]
-            shape = describe(git_dir, start, fix, globs)
+            shape = shape_from_files(files, globs)
             if len(shape["tests"]) == len(shape["deleted_tests"]):
                 counts["no_tests"] += 1
             elif not shape["sources"]:
@@ -257,6 +295,125 @@ def is_file(path: Path) -> bool:
     return path.is_symlink() or path.is_file()
 
 
+def tree_paths(root: Path) -> list[str]:
+    """Every relative directory and file under root, parents before children."""
+    found = []
+    for current, dirs, files in os.walk(root, followlinks=False):
+        rel = Path(current).relative_to(root)
+        dirs.sort()
+        for name in dirs:
+            found.append((rel / name).as_posix())
+        for name in sorted(files):
+            found.append((rel / name).as_posix())
+    return found
+
+
+def write_git_files(git_dir: Path, wanted: dict[str, str], dest: Path) -> None:
+    """Materialize {path: commit} into dest with one git cat-file --batch call."""
+    by_commit: dict[str, list[str]] = {}
+    for path, commit in wanted.items():
+        by_commit.setdefault(commit, []).append(path)
+    entries = []
+    for commit, paths in by_commit.items():
+        for first in range(0, len(paths), 300):
+            listed = git("ls-tree", "-z", commit, "--", *paths[first:first + 300], cwd=git_dir)
+            for item in listed.split("\0"):
+                if "\t" in item:
+                    info, path = item.split("\t", 1)
+                    mode, kind, obj = info.split()
+                    if kind == "blob":
+                        entries.append((path, mode, obj))
+    if not entries:
+        return
+    batch = subprocess.run(["git", "-C", str(git_dir), "cat-file", "--batch"],
+                           input="".join(f"{obj}\n" for _, _, obj in entries).encode(),
+                           capture_output=True, check=True).stdout
+    view, offset = memoryview(batch), 0
+    for path, mode, _obj in entries:
+        newline = batch.index(b"\n", offset)
+        size = int(bytes(view[offset:newline]).split()[2])
+        body = newline + 1
+        data = bytes(view[body:body + size])
+        offset = body + size + 1
+        target = dest / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        if mode == "120000":
+            os.symlink(data.decode("utf-8", errors="surrogateescape"), target)
+        else:
+            target.write_bytes(data)
+            target.chmod(0o755 if mode == "100755" else 0o644)
+
+
+def variant_overlay(git_dir: Path, image_commit: str, candidate: dict, rev: str | None, dest: Path,
+                    globs: list[str]) -> tuple[str | None, list[str], list[str]]:
+    """Build a sparse overlay in dest holding only the files that differ from image_commit, plus paths to remove."""
+    start, fix = candidate["start"], candidate["fix"]
+    kept = [path for path in candidate["tests"] if path not in candidate["deleted_tests"]]
+    if rev in (None, fix):
+        wanted: dict[str, str] = {}
+        removed: set[str] = set()
+        if image_commit != start:
+            for status, path, _ in changed(git_dir, image_commit, start):
+                if status == "D":
+                    removed.add(path)
+                else:
+                    wanted[path] = start
+        if rev == fix:
+            sources = set(candidate["sources"])
+            for status, path, _ in changed(git_dir, start, fix):
+                if path in sources:
+                    if status == "D":
+                        removed.add(path)
+                        wanted.pop(path, None)
+                    else:
+                        wanted[path] = fix
+                        removed.discard(path)
+        for path in kept:
+            wanted[path] = fix
+            removed.discard(path)
+        for path in candidate["deleted_tests"]:
+            removed.add(path)
+            wanted.pop(path, None)
+        dest.mkdir(parents=True, exist_ok=True)
+        write_git_files(git_dir, wanted, dest)
+        return None, sorted(removed), tree_paths(dest)
+    work = dest.parent / f".work-{dest.name}"
+    problem = variant_tree(git_dir, candidate, rev, work, globs)
+    if problem:
+        shutil.rmtree(work, ignore_errors=True)
+        return problem, [], []
+    merge_base = subprocess.run(["git", "merge-base", start, rev], cwd=git_dir,
+                                capture_output=True, text=True).stdout.strip() or start
+    touched = {path for _, path, _ in changed(git_dir, image_commit, start)} if image_commit != start else set()
+    touched |= {path for _, path, _ in changed(git_dir, merge_base, rev)} | set(candidate["tests"])
+    dest.mkdir(parents=True, exist_ok=True)
+    removed_list = []
+    for path in sorted(touched):
+        src = work / path
+        if is_file(src):
+            target = dest / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_symlink():
+                os.symlink(os.readlink(src), target)
+            else:
+                shutil.copy2(src, target)
+        else:
+            removed_list.append(path)
+    shutil.rmtree(work, ignore_errors=True)
+    return None, removed_list, tree_paths(dest)
+
+
+def chown_in(engine, name: str, workspace: str, user: str, paths: list[str]) -> None:
+    """Change ownership of only the copied overlay paths in the container, leaving installed dependencies untouched."""
+    if not paths or user in ("root", "0"):
+        return
+    for first in range(0, len(paths), 300):
+        quoted = " ".join(shlex.quote(f"./{path}") for path in paths[first:first + 300])
+        engine.run(name, f"cd {shlex.quote(workspace)} && chown -h {shlex.quote(user)} {quoted}")
+
+
 def remove_from(engine, name: str, workspace: str, paths: list[str], with_empty_parents: bool = False) -> None:
     """Delete these workspace paths in the container; with_empty_parents also drops folders that leaves empty,
     so a path that was a folder can become a file."""
@@ -273,79 +430,85 @@ def removed_paths(tree: Path) -> list[str]:
     return [entry[3:] for entry in status if "D" in entry[:2]]
 
 
-def replay(args, relai_dir: Path) -> int:
-    profile, problems = load_profile(relai_dir, args.key)
-    if problems or not profile.get("replay"):
-        fail("replay needs relai/repos/<key>/profile.toml with a `replay` command"
-             + (": " + "; ".join(problems) if problems else ""))
-    git_dir = source_repo(relai_dir, args.key, fetch=False)
-    with record(relai_dir, args.key, write=False) as data:
-        candidate = dict(find(data, args.id))
-    variants = [("fix", candidate["fix"]), ("start", None)]
-    for rev in args.attempt or []:
-        try:
-            sha = git("rev-parse", "--verify", f"{rev}^{{commit}}", cwd=git_dir).strip()
-        except RuntimeError:
-            fail(f"{rev} is not a commit in {git_dir}; fetch it there first, under refs/attempts/")
-        variants.append((f"attempt-{sha[:12]}", sha))
+def run_variant(engine, image: str, image_commit: str, git_dir: Path, profile: dict, candidate: dict,
+                label: str, rev: str | None, command: str, limit: float, scratch: Path, logs: Path,
+                relai_dir: Path) -> dict:
+    workspace, user = profile["workspace"], profile["user"]
+    tree = scratch / label
+    problem, removed, copied = variant_overlay(git_dir, image_commit, candidate, rev, tree, profile["test_globs"])
+    result = {"rev": rev or candidate["start"], "applied": problem is None, "exit": None, "seconds": 0.0,
+              "timed_out": False}
+    if problem:
+        result["detail"] = problem
+        return result
+    name = engine.start(image, env=profile["env"])
+    try:
+        began = time.monotonic()
+        if removed:
+            remove_from(engine, name, workspace, removed, with_empty_parents=True)
+        files_in_overlay = [path for path in copied if is_file(tree / path)]
+        if files_in_overlay:
+            remove_from(engine, name, workspace, files_in_overlay)
+        engine.copy(name, tree, workspace)
+        chown_in(engine, name, workspace, user, copied)
+        ran = time.monotonic()
+        code, output = engine.run(name, command, user=user, workdir=workspace, timeout=limit)
+        spent = time.monotonic() - ran
+        log = logs / f"{label}.log"
+        log.write_text(output, encoding="utf-8")
+        result.update({"exit": code, "seconds": round(time.monotonic() - began, 1), "spent": spent,
+                       "timed_out": code is None, "limit_sec": limit, "log": log.relative_to(relai_dir).as_posix()})
+        return result
+    finally:
+        engine.remove(name)
+
+
+def replay_candidate(engine, relai_dir: Path, key: str, profile: dict, git_dir: Path, candidate: dict,
+                     attempts: list[tuple[str, str]], at_once: int, several: bool) -> tuple[bool, list[str]]:
     tests = [path for path in candidate["tests"] if path not in candidate["deleted_tests"]
              and is_test_path(path, profile["replay_globs"])]
-    if not tests:
-        fail(f"none of the test files {args.id} changes matches the profile's replay_globs, so there is nothing "
-             "to run")
     command = profile["replay"].replace("{tests}", " ".join(shlex.quote(path) for path in tests))
-    workspace, user = profile["workspace"], profile["user"]
-    engine = find_engine(args.engine)
-    logs = relai_dir / "work" / "screening" / args.key / "logs" / candidate["id"]
+    logs = relai_dir / "work" / "screening" / key / "logs" / candidate["id"]
     logs.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="relai-screen-"))
-    results, image, limit = {}, None, profile["replay_timeout_sec"]
+    results, limit, lines = {}, profile["replay_timeout_sec"], []
+    prefix = f"{candidate['id']} " if several else ""
     try:
-        image, image_commit, install = installed(engine, relai_dir, args.key, profile, git_dir, candidate["start"])
+        image, image_commit, install = installed(engine, relai_dir, key, profile, git_dir, candidate["start"])
         if install.get("reused_from"):
-            print(f"install: reused the image installed {install['reused_from']}", flush=True)
-        tracked = [] if image_commit == candidate["start"] else [
-            path for path in git("ls-tree", "-r", "--name-only", "-z", image_commit, cwd=git_dir).split("\0") if path]
-        for label, rev in variants:
-            tree = scratch / label
-            problem = variant_tree(git_dir, candidate, rev, tree, profile["test_globs"])
-            result = {"rev": rev or candidate["start"], "applied": problem is None, "exit": None, "seconds": 0.0,
-                      "timed_out": False}
-            if problem:
-                result["detail"] = problem
-            else:
-                name = engine.start(image, env=profile["env"])
-                try:
-                    began = time.monotonic()
-                    remove_from(engine, name, workspace, [path for path in tracked if not is_file(tree / path)],
-                                with_empty_parents=True)
-                    engine.copy(name, tree, workspace)
-                    remove_from(engine, name, workspace, removed_paths(tree))
-                    engine.run(name, f"chown -R {shlex.quote(user)} {shlex.quote(workspace)}")
-                    ran = time.monotonic()
-                    code, output = engine.run(name, command, user=user, workdir=workspace, timeout=limit)
-                    spent = time.monotonic() - ran
-                    log = logs / f"{label}.log"
-                    log.write_text(output, encoding="utf-8")
-                    result.update({"exit": code, "seconds": round(time.monotonic() - began, 1),
-                                   "timed_out": code is None, "limit_sec": limit,
-                                   "log": log.relative_to(relai_dir).as_posix()})
-                    if label == "fix" and code == 0:
-                        limit = min(limit, max(MIN_LIMIT_AFTER_FIX, LIMIT_TIMES_FIX * spent))
-                finally:
-                    engine.remove(name)
-            results[label] = result
-            shown = ("changes did not apply" if problem else f"timed out at {round(limit)} s" if result["timed_out"]
-                     else f"exit {result['exit']}")
-            print(f"{label}: {shown} ({result['seconds']} s)", flush=True)
-    except RuntimeError as exc:
-        fail(str(exc))
+            lines.append(f"{prefix}install: reused the image installed {install['reused_from']}")
+        fix_result = run_variant(engine, image, image_commit, git_dir, profile, candidate, "fix", candidate["fix"],
+                                 command, limit, scratch, logs, relai_dir)
+        spent = fix_result.pop("spent", 0.0)
+        if fix_result["exit"] == 0:
+            limit = min(limit, max(MIN_LIMIT_AFTER_FIX, LIMIT_TIMES_FIX * spent))
+        results["fix"] = fix_result
+        rest = [("start", None), *attempts]
+        if at_once <= 1 or len(rest) <= 1:
+            for label, rev in rest:
+                entry = run_variant(engine, image, image_commit, git_dir, profile, candidate, label, rev, command,
+                                    limit, scratch, logs, relai_dir)
+                entry.pop("spent", None)
+                results[label] = entry
+        else:
+            with ThreadPoolExecutor(max_workers=min(len(rest), at_once)) as pool:
+                futures = {pool.submit(run_variant, engine, image, image_commit, git_dir, profile, candidate, label,
+                                       rev, command, limit, scratch, logs, relai_dir): label for label, rev in rest}
+                for future in futures:
+                    entry = future.result()
+                    entry.pop("spent", None)
+                    results[futures[future]] = entry
+        for label, _rev in [("fix", candidate["fix"]), *rest]:
+            result = results[label]
+            shown = ("changes did not apply" if not result["applied"] else f"timed out at {round(result['limit_sec'])} s"
+                     if result["timed_out"] else f"exit {result['exit']}")
+            lines.append(f"{prefix}{label}: {shown} ({result['seconds']} s)")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     start_fails = results["start"]["exit"] not in (0, None)
     fix_passes = results["fix"]["exit"] == 0
-    with record(relai_dir, args.key) as data:
-        stored = find(data, args.id)
+    with record(relai_dir, key) as data:
+        stored = find(data, candidate["id"])
         stored["replays"].update(results)
         stored["replayed"] = {"at": now(), "command": command, "start_fails": start_fails, "fix_passes": fix_passes,
                               "start_timed_out": results["start"]["timed_out"]}
@@ -353,16 +516,81 @@ def replay(args, relai_dir: Path) -> int:
             stored["state"] = "replayed"
     for label, result in results.items():
         if result["timed_out"]:
-            print(f"notice: {label} did not finish in {round(result['limit_sec'])} s, so its result is unknown; read "
-                  f"{result['log']}. Tests that hang need a deadline before they can grade")
+            lines.append(f"notice: {prefix}{label} did not finish in {round(result['limit_sec'])} s, so its result is "
+                         f"unknown; read {result['log']}. Tests that hang need a deadline before they can grade")
     if not start_fails and not results["start"]["timed_out"]:
-        print("notice: the fix's tests do not fail at the start, so they do not show the reported behavior")
+        lines.append(f"notice: {prefix}the fix's tests do not fail at the start, so they do not show the reported behavior")
     if not fix_passes:
-        print("notice: the fix's tests do not pass with the fix here; check the install and the replay command")
+        lines.append(f"notice: {prefix}the fix's tests do not pass with the fix here; check the install and the replay command")
     for label, result in results.items():
         if label.startswith("attempt-") and result["exit"] == 0:
-            print(f"notice: {label} passes the fix's tests, so they do not catch what was corrected after it")
-    return 0 if start_fails and fix_passes else 1
+            lines.append(f"notice: {prefix}{label} passes the fix's tests, so they do not catch what was corrected after it")
+    return start_fails and fix_passes, lines
+
+
+def replay(args, relai_dir: Path) -> int:
+    profile, problems = load_profile(relai_dir, args.key)
+    if problems or not profile.get("replay"):
+        fail("replay needs relai/repos/<key>/profile.toml with a `replay` command"
+             + (": " + "; ".join(problems) if problems else ""))
+    ids = [args.id] if isinstance(args.id, str) else list(args.id)
+    if args.attempt and len(ids) > 1:
+        fail("--attempt applies to one candidate; give one id with it")
+    git_dir = source_repo(relai_dir, args.key, fetch=False)
+    with record(relai_dir, args.key, write=False) as data:
+        candidates = [dict(find(data, cid)) for cid in ids]
+    for candidate in candidates:
+        tests = [path for path in candidate["tests"] if path not in candidate["deleted_tests"]
+                 and is_test_path(path, profile["replay_globs"])]
+        if not tests:
+            fail(f"none of the test files {candidate['id']} changes matches the profile's replay_globs, so there is "
+                 "nothing to run")
+    attempts = []
+    for rev in args.attempt or []:
+        try:
+            sha = git("rev-parse", "--verify", f"{rev}^{{commit}}", cwd=git_dir).strip()
+        except RuntimeError:
+            fail(f"{rev} is not a commit in {git_dir}; fetch it there first, under refs/attempts/")
+        attempts.append((f"attempt-{sha[:12]}", sha))
+    raw_engine = find_engine(args.engine)
+    jobs = getattr(args, "jobs", None)
+    at_once = jobs if jobs and jobs > 0 else (
+        default_jobs(raw_engine, {"cpus": None, "memory_mb": None}) if isinstance(raw_engine, Engine) else 1)
+    several = len(candidates) > 1
+    if not several:
+        engine = Stoppable(raw_engine) if at_once > 1 and len(attempts) >= 1 else raw_engine
+        try:
+            ok, lines = replay_candidate(engine, relai_dir, args.key, profile, git_dir, candidates[0], attempts,
+                                         at_once, False)
+        except BaseException:
+            if isinstance(engine, Stoppable):
+                engine.stop()
+            raise
+        for line in lines:
+            print(line, flush=True)
+        return 0 if ok else 1
+    engine = Stoppable(raw_engine) if at_once > 1 else raw_engine
+    outcomes = {}
+    pool = ThreadPoolExecutor(max_workers=min(len(candidates), max(1, at_once)))
+    try:
+        per_candidate = max(1, at_once // len(candidates))
+        futures = {pool.submit(replay_candidate, engine, relai_dir, args.key, profile, git_dir, candidate, [],
+                               per_candidate, True): candidate["id"] for candidate in candidates}
+        for future in futures:
+            outcomes[futures[future]] = future.result()
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        if isinstance(engine, Stoppable):
+            engine.stop()
+        raise
+    pool.shutdown()
+    all_ok = True
+    for candidate in candidates:
+        ok, lines = outcomes[candidate["id"]]
+        all_ok = all_ok and ok
+        for line in lines:
+            print(line, flush=True)
+    return 0 if all_ok else 1
 
 
 def case(args, relai_dir: Path) -> int:
@@ -439,8 +667,9 @@ def main() -> int:
     sub.add_argument("--ref")
     sub.add_argument("--no-fetch", action="store_true")
     sub = commands.add_parser("replay")
-    sub.add_argument("id")
+    sub.add_argument("id", nargs="+")
     sub.add_argument("--attempt", action="append")
+    sub.add_argument("--jobs", type=int)
     sub.add_argument("--engine")
     sub = commands.add_parser("case")
     sub.add_argument("id")

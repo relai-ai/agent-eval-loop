@@ -61,7 +61,8 @@ containers, from the repository's profile (`relai/docs/files.md`, *A repository 
 and check the profile before the first replay: it is also where the tasks' shared setup is
 validated once.
 
-Use `replay` to rank several candidates before building any, or to run an earlier attempt. For a
+Use `replay` (passing several candidate ids in one call to run them concurrently) to rank several
+candidates before building any, or with `--attempt` to run an earlier attempt. For a
 single candidate that is already chosen and has no earlier attempt, skip it: `scaffold.py` then
 `controls.py --only start,reference` proves the same thing on the task's own hidden tests, in the
 image the task will use.

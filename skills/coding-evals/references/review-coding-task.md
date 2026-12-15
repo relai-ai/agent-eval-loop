@@ -7,7 +7,8 @@ Judge on evidence you can quote.
 
 Read: `relai/README.md` and `relai/docs/files.md`; the task directory (`task.toml`,
 `instruction.md`, `environment/Dockerfile`, `solution/`, everything under `tests/`); the
-*Evidence* section of its README; its latest oracle and nop runs, when they exist; the wiki
+*Evidence* section of its README; its controls record under `relai/work/controls/` (or its latest
+oracle and nop runs), when they exist; the wiki
 pages it covers; and its source (the session, pull request or commit named in `origin`), if you can reach it.
 Skip the README's *Author notes* and any other design rationale or proposed verdicts; form your
 own conclusions from the requirements and artifacts.

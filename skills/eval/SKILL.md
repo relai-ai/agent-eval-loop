@@ -207,3 +207,7 @@ preview file or aggregate score table alone does not establish an informed revie
   passing, failing and what would make the probe invalid before building.
 - Prefer the agent's real configuration, real data and real user simulator. Grade outcomes from
   exported state (database changes, files, mock journals) with code; keep judges for meaning.
+- When building several approved tests that share one harness, validate the harness once, then
+  write each test's folder in parallel subagents, pass all built test directories to one
+  `check_task.py` call, and run their independent reviews and synthetic grader previews
+  concurrently.

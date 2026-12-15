@@ -404,8 +404,109 @@ class ControlsTest(unittest.TestCase):
             (self.task / "environment" / "Dockerfile").read_text() + "\nRUN true\n")
         after_env = module.control_keys(self.task, settings, controls)
         self.assertTrue(all(after_env[c] != after_patch[c] for c in before))
+        (self.task / "tests" / "judges" / "code-review.md").write_text("Updated rubric wording.\n")
+        self.assertEqual(module.control_keys(self.task, settings, controls), after_env,
+                         "editing a judge rubric does not invalidate code controls")
         controls[0] = {**controls[0], "expect": {"other": 1.0}}
         self.assertNotEqual(module.control_keys(self.task, settings, controls)["start"], after_env["start"])
+
+    @unittest.skipUnless(have_pytest(), "pytest is not installed on this host")
+    def test_targeted_controls_skip_unrelated_checks_and_fall_back_when_needed(self):
+        marker = self.tmp / "suite-ran"
+        params = json.loads((self.task / "tests" / "params.json").read_text())
+        params["suite"]["command"] = f"touch {marker} && " + params["suite"]["command"]
+        (self.task / "tests" / "params.json").write_text(json.dumps(params))
+        ws = self.workspace()
+        tests = Path(tempfile.mkdtemp(prefix="tests-", dir=self.tmp)) / "tests"
+        shutil.copytree(self.task / "tests", tests)
+        logs = Path(tempfile.mkdtemp(prefix="logs-", dir=self.tmp))
+        (logs / "verifier").mkdir()
+        script = (f"import runpy, sys; sys.path.append({str(tests)!r}); "
+                  f"runpy.run_path({str(tests / 'verify.py')!r}, run_name='__main__')")
+        ran = subprocess.run([sys.executable, "-I", "-S", "-c", script], cwd=tests, capture_output=True, text=True,
+                             env={**os.environ, "RELAI_WORKSPACE": str(ws), "RELAI_LOGS": str(logs),
+                                  "RELAI_ONLY_EVALUATORS": "fixes-the-bug"})
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        rewards = json.loads((logs / "verifier" / "reward.json").read_text())
+        self.assertEqual(rewards, {"fixes-the-bug": 0.0})
+        self.assertFalse(marker.exists())
+
+        module = self.controls
+
+        class FakeEngine(module.Engine):
+            def __init__(self, replies):
+                super().__init__("fake")
+                self.replies, self.scripts = list(replies), []
+
+            def start(self, image, cpus, memory_mb):
+                return "c1"
+
+            def copy(self, name, source, dest):
+                pass
+
+            def run(self, name, script, user="root", workdir=None, timeout=None):
+                self.scripts.append(script)
+                return self.replies.pop(0) if self.replies else (0, "")
+
+            def remove(self, name):
+                pass
+
+        settings = {"workspace": "/app", "agent_user": "root", "cpus": None, "memory_mb": None}
+        engine = FakeEngine([(0, ""), (0, ""), (0, '{"fixes-the-bug": 0.0}')])
+        self.assertTrue(module.run_control(engine, "img", self.task, settings,
+                                           {"id": "start", "expect": {"fixes-the-bug": 0.0}})["ok"])
+        self.assertIn("bash /tests/test.sh --only fixes-the-bug", engine.scripts)
+
+        ref_engine = FakeEngine([(0, ""), (0, ""), (0, ""), (0, '{"fixes-the-bug": 1.0}')])
+        self.assertTrue(module.run_control(ref_engine, "img", self.task, settings,
+                                           {"id": "reference", "solve": True, "full": True,
+                                            "expect": {"fixes-the-bug": 1.0}})["ok"])
+        self.assertIn("bash /tests/test.sh", ref_engine.scripts)
+        self.assertFalse(any("--only" in s for s in ref_engine.scripts))
+
+        fallback = FakeEngine([(0, ""), (0, ""), (0, "{}"), (0, ""), (0, '{"fixes-the-bug": 0.0}')])
+        self.assertTrue(module.run_control(fallback, "img", self.task, settings,
+                                           {"id": "start", "expect": {"fixes-the-bug": 0.0}})["ok"])
+        self.assertEqual([s for s in fallback.scripts if "test.sh" in s],
+                         ["bash /tests/test.sh --only fixes-the-bug", "bash /tests/test.sh"])
+
+    def test_existing_task_images_are_reused_unless_fresh_is_given(self):
+        self.standard()
+        module = load_controls()
+        other = self.task.parent / "second"
+        shutil.copytree(self.task, other)
+        (other / "task.toml").write_text((other / "task.toml").read_text().replace(self.task.name, "second"))
+        built, existing = [], set()
+
+        class FakeEngine(module.Engine):
+            def __init__(self):
+                super().__init__("fake")
+
+            def has_image(self, tag):
+                return tag in existing
+
+            def build(self, context, tag):
+                built.append(tag)
+                existing.add(tag)
+
+            def call(self, *args, timeout=None):
+                return 0, "8 17179869184"
+
+        module.find_engine = lambda requested: FakeEngine()
+        module.run_control = lambda engine, image, task, settings, control: {
+            "id": control["id"], "ok": True, "detail": "ok", "seconds": 0.1}
+        argv = ["controls.py", str(self.task), str(other), "--relai-dir", str(self.project.relai), "--only", "start"]
+        with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(module.main(), 0)
+        self.assertEqual(len(built), 2)
+        built.clear()
+        (self.task / "tests" / "params.json").write_text((self.task / "tests" / "params.json").read_text() + "\n")
+        with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(module.main(), 0)
+        self.assertEqual(built, [], "already-built image for unchanged environment/ is reused")
+        with unittest.mock.patch.object(sys, "argv", argv + ["--fresh"]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(module.main(), 0)
+        self.assertEqual(len(built), 2, "--fresh rebuilds task images")
 
 
 class ControlsGateTest(unittest.TestCase):

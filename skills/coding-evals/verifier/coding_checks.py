@@ -114,6 +114,8 @@ class Task:
         self.verifier_dir.mkdir(parents=True, exist_ok=True)
         self.trajectory_path = logs / "agent" / "trajectory.json"
         self.rewards, self.feedback, self.errors = {}, {}, {}
+        raw_only = os.environ.get("RELAI_ONLY_EVALUATORS") or ""
+        self.only = {item.strip() for item in raw_only.split(",") if item.strip()} if raw_only.strip() else None
         self.facts = {"checks": {}}
         self.start = str(self.params.get("start_commit") or "")
         self.setup_files = list(self.params.get("setup_files") or [])
@@ -311,6 +313,8 @@ class Task:
         self.facts["checks"][evaluator_id] = {"score": float(value), "feedback": feedback}
 
     def guard(self, evaluator_id: str, check, *args, **kwargs):
+        if self.only is not None and evaluator_id not in self.only:
+            return
         try:
             check(evaluator_id, *args, **kwargs)
         except Exception as exc:
@@ -628,22 +632,33 @@ def protect(repo: str, start: str, task: str) -> int:
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    manifest = {}
+    wanted = []
     for entry in git("ls-tree", "-r", "-z", "--full-tree", start).split("\0"):
         if "\t" not in entry:
             continue
         info, path = entry.split("\t", 1)
         mode, kind, obj = info.split()
-        if kind != "blob" or not matches(path, globs):
-            continue
-        data = git("cat-file", "blob", obj, text=False)
-        if mode == "120000":
-            manifest[path] = {"mode": mode, "target": data.decode("utf-8", errors="surrogateescape")}
-            continue
-        (out / path).parent.mkdir(parents=True, exist_ok=True)
-        (out / path).write_bytes(data)
-        manifest[path] = {"mode": "100755" if mode == "100755" else "100644",
-                          "sha256": hashlib.sha256(data).hexdigest()}
+        if kind == "blob" and matches(path, globs):
+            wanted.append((path, mode, obj))
+    manifest = {}
+    if wanted:
+        batch = subprocess.run(["git", "-c", "safe.directory=*", "-C", repo, "cat-file", "--batch"],
+                               input="".join(f"{obj}\n" for _, _, obj in wanted).encode(),
+                               capture_output=True, check=True).stdout
+        view, offset = memoryview(batch), 0
+        for path, mode, _obj in wanted:
+            newline = batch.index(b"\n", offset)
+            size = int(bytes(view[offset:newline]).split()[2])
+            body = newline + 1
+            data = bytes(view[body:body + size])
+            offset = body + size + 1
+            if mode == "120000":
+                manifest[path] = {"mode": mode, "target": data.decode("utf-8", errors="surrogateescape")}
+                continue
+            (out / path).parent.mkdir(parents=True, exist_ok=True)
+            (out / path).write_bytes(data)
+            manifest[path] = {"mode": "100755" if mode == "100755" else "100644",
+                              "sha256": hashlib.sha256(data).hexdigest()}
     params["start_commit"], params["protected_manifest"] = start, dict(sorted(manifest.items()))
     (tests / "params.json").write_text(json.dumps(params, indent=1) + "\n", encoding="utf-8")
     print(f"Saved {len(manifest)} file(s) from {start[:10]} into {out}")
