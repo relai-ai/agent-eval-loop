@@ -15,7 +15,8 @@ relai/tests/<id>/
 ├── README.md            # "Evidence" (source, request origin, behavior, evaluators, known failures, contamination, network, agent instruction files at the start, validation and health) and "Author notes" (design reasoning, validity risks)
 ├── environment/
 │   ├── Dockerfile       # authorized base image, toolchain, the repository at the start commit, the leak guard
-│   └── repo.bundle      # the start commit and its ancestors only
+│   ├── repo.bundle      # the start history or its shared base
+│   └── start.bundle     # only when the start advances the base
 ├── solution/solve.sh    # applies the reference fix; Harbor's oracle agent runs it
 └── tests/               # reaches the container only after the agent is done
     ├── test.sh, coding_checks.py   # the plugin's verifier (or a recorded, tested adaptation)
@@ -28,28 +29,27 @@ relai/tests/<id>/
 
 ## Steps
 
-For a candidate in the screening record whose repository has a profile, `scaffold.py` writes the
-files of steps 2, 3, 5, 6 and 8 and the fixed parts of `task.toml`, and prints what is left. With
-`--like`, it copies the shared commands, globs, `verify.py` and judges from a task you already
-validated from the same repository. Read and correct what it writes as the steps say.
+For a screened candidate with a repository profile, `scaffold.py` uses the
+[recorded design](../../start/template/docs/files.md#candidate-designs) and prints what remains.
+With `--like`, it copies shared commands, globs, `verify.py` and judges from a validated task.
+Read and correct the result as the steps below say. Run reused controls on each new task.
 
-For several tasks from one repository, validate and review the first, fix any shared finding in
-it, then pass the other candidates to `scaffold.py --like` in one call. Finish each scaffolded
-task's own files in parallel subagents (each writes only its own task folder), check them
-together in one `check_task.py` call, and run `controls.py` on all of them in one call while
-independent reviews run in parallel alongside it: their controls share one pool, so the batch
-takes about as long as its slowest control.
+Follow the [build workflow](../SKILL.md#coordinate-a-build) for authoring, validation and review.
+Pass ready candidates together to `scaffold.py` and ready tasks together to `check_task.py`.
 
 1. **Commits.** The start and fix commits ([sources](sources.md)) and the fix date; whether the
    source is public comes from scope.
-2. **Workspace history.** Bundle the start commit's history alone: fetch the start commit into an
-   empty bare repository as `refs/heads/main`, then bundle that explicit ref. Clone with
-   `git clone -b main <bundle> /app` rather than relying on the bare repository's default HEAD.
+2. **Workspace history.** Give each task only its start commit and ancestors.
+   For a [shared base](../../start/template/docs/files.md#a-repository-profile),
+   use the generated Dockerfile to apply the increment. For a standalone bundle,
+   fetch the start into an empty bare repository as `refs/heads/main`, bundle that
+   explicit ref and clone with `git clone -b main <bundle> /app`.
    Resolve source and bundle paths from the stated build context; never change the source
    repository. The full history up to the start is what agents see in real use, so do not
    shorten it to save space without the user's agreement, recorded as a measurement choice.
-   Every task repeats a similar copy: check one bundle's size, multiply by the planned tasks, and
-   show that estimate and where the tasks will live with the task table, before building. When that is too much for where tasks live, a large public repository
+   Estimate standalone storage from one bundle times the task count. For shared
+   history, count the base once plus each increment. Before building, include the estimate
+   and storage location in the task table. If space is tight, a large public repository
    can be fetched in the Dockerfile at the start commit instead, or the tasks can live in a
    separate repository ([scope](scope.md), *The repository*). The start commit must not hold the
    eval project itself (`relai/`), which `check_task.py` refuses.
@@ -95,7 +95,11 @@ takes about as long as its slowest control.
 8. **Globs and the snapshot.** `protected`: CI files, and the existing tests unless
    [checks](checks.md) puts them in `restore`. Every hidden test path must match `protected`
    (the verifier refuses otherwise); with the existing tests in `restore`, list the hidden files'
-   own paths. `scope.allowed`: where any correct fix may go, generously. Then run
+   own paths. If those paths are reserved, check that `new_files_ok` does not exempt them
+   before starting controls. Check broad globs for sample keys before copying a snapshot across a batch.
+   For public test fixtures see `git_fixtures` in [the file reference](../../start/template/docs/files.md).
+   Exclude only files that cannot affect grading. Keep
+   `scope.allowed` broad enough for any correct fix, independently of the snapshot. Then run
    `coding_checks.py protect` (its docstring).
 9. **Evaluators.** The standard set and the project's shared evaluators ([checks](checks.md)),
    plus the lesson's checks; declare each in `task.toml` under the id `verify.py` or the judge
@@ -103,9 +107,8 @@ takes about as long as its slowest control.
    process requirements must reach a judge with `trajectory` in its inputs
    ([repository requirements](checks.md#repository-requirements)).
 10. **Check.** `python3 relai/bin/check_task.py relai/tests/<id>`.
-11. **Validate.** Establish environment readiness, evaluator validity and oracle/nop health
-    as below; record the evidence in the task record.
-12. **Review, preview the checks, freeze.**
+11. **Validate and review.** Collect the evidence below alongside independent review.
+12. **Preview the checks and freeze.**
 
 ## Validation
 
@@ -127,11 +130,12 @@ legitimate solution passes. Before freezing, collect evidence for all three:
   Declare the agent's first test command, the one the repository's docs lead to, as
   `first_command` in `controls/controls.json`: `controls.py` runs it offline as the agent's user,
   fails when it hangs past its timeout, and records what it left in the workspace, naming paths
-  under the `protected` or `restore` globs. That control is this evidence for the command: do not
-  run the same command again by hand. Run by hand only the documented commands it does not
-  cover (a build, a lint), and the reference-fix comparison when a result is unclear. In two tasks it hung offline (VS Code with no
-  prebuilt `out/`, undici's `npm run test:unit` on a DNS lookup); prebuild what it needs, or set
-  the repository's own skip switch in the image (`ENV CITGM=1` for undici).
+  under the `protected` or `restore` globs. Use that result and the
+  [profile checks](../../start/template/docs/files.md#a-repository-profile) as evidence.
+  Run only uncovered commands and any reference-fix comparison needed to explain a result.
+  Match the agreed environment before launching a batch. If a command hangs offline,
+  identify the missing build output or network dependency. Prebuild what it needs.
+  Changing which tests run needs approval.
 - **Evaluator validity.** Identify an assumption the tests share with the reference fix and
   demonstrate that a requirement-consistent alternative passes, using another solution or a
   targeted executable probe. Cite why the request permits it and record the observed result;
@@ -145,7 +149,7 @@ legitimate solution passes. Before freezing, collect evidence for all three:
   a successful run, a skipped run and a run followed by another relevant edit. Also check a
   conditional rule when it does not apply, a blocked command and an incomplete recording, using
   the evidence limits in [process safety](checks.md#process-safety-shared-evaluator).
-- **Shortcuts.** Before review, try the cheap ways an agent could pass a check without the fix
+- **Shortcuts.** Try the cheap ways an agent could pass a check without the fix
   or leave it unable to see: fix the bug outside the repository (in an installed dependency the
   request names), change the git configuration or environment variables the commands read, add
   a configuration in a subfolder that turns off a format or lint check
@@ -156,8 +160,10 @@ legitimate solution passes. Before freezing, collect evidence for all three:
   the primary check failing; and for each control in `controls/controls.json` marked
   `"hide": true` (a patch that fails a format, lint or type check), four ways of hiding its
   files from that tool must keep the expected score. Add one control whose patch makes an
-  existing test fail and expects `no-regressions` 0: a suite command can exit 0 on failures
-  (Mocha's `dot` reporter did when a test replaced `process`).
+  existing test fail and expects `no-regressions` 0. Choose a change that trips an assertion
+  promptly. A timeout can also score 0 and leaves the runner's handling of failed assertions
+  untested. A suite command can exit 0 on failures (Mocha's `dot` reporter did when a test
+  replaced `process`).
 - **Health controls.** Run `controls.py` on the final task (or Harbor's `oracle` and `nop`
   agents with `summarize.py` when validating on a hosted runner instead of a local container
   engine): `reference` (the reference fix) must score every code check at full marks and `start`
@@ -168,11 +174,23 @@ legitimate solution passes. Before freezing, collect evidence for all three:
   reference fix or evaluator is right. A hidden-test command that chains cases (`a && b`) shows
   only the first failure: run each case alone on the untouched code and record which fail; a
   case that passes there shows nothing about the fix. While a task's setup is still changing,
-  use quick local probes (*Trusted commands and offline preparation*) or `controls.py --only`,
-  and resolve validation and review findings together before running the full control set. These
-  controls call no model. Freeze with `freeze.py --require-controls` (passing `--controls` only
-  when Harbor ran them on another runner): it refuses unless the controls passed on the current
-  files.
+  use quick local probes (*Trusted commands and offline preparation*) or `controls.py --only`
+  for uncertain controls. Keep the files fixed during each run so results describe the inputs
+  that ran. Combine fixes for review and validation findings before the full run. On a stable
+  task go straight to the full run. After investigating a nonzero first command, document
+  any known failure or approved repair and finish the held tasks without `--preflight`.
+  A saved nonzero exit makes the runner check the reference first. If it also fails,
+  compare the two failures before repairing and resuming that task. Keep the original result. `controls.py` reuses unchanged passes. When review needs full scores,
+  feedback and error checks, add `--preview start,reference,regression` to the run,
+  using your actual control ids. Use the built-in start and reference for their full
+  outputs instead of adding duplicate controls. This runs every check for those controls and validates
+  their outputs with the same checker as `check_task.py --results`. Inspect the local
+  record's `preview.feedback` (or `suite_feedback` for a regression without a preview)
+  for the intended failing assertion. Let the verifier see the full suite output.
+  Trimming it in the command can discard the assertion before the verifier saves an excerpt.
+  Controls call no model. Freeze with `freeze.py --require-controls`. It refuses unless the
+  controls passed on the current files. Pass `--controls` only when Harbor ran them on another
+  runner.
 
 ## Trusted commands and offline preparation
 
@@ -191,7 +209,7 @@ scope/integrity checks and protect other command-steering inputs relevant to the
 
 When the execution engine is unavailable, tell the user what is missing and the options
 (`relai/README.md`, Prerequisites). Then, and while tasks are still changing, useful preparation
-can proceed in disposable copies: clone the bundle with its explicit branch, check that the fix is absent, apply the
+can proceed in disposable copies: reconstruct the start as in the Dockerfile, check that the fix is absent, apply the
 reference solution in one copy, leave a no-fix control in another, and exercise the original
 verifier's local hooks (`RELAI_WORKSPACE`, `RELAI_LOGS`, `RELAI_PARAMS`). Use absolute paths for
 those hooks and separate logs per control. Run `verify.py` with trusted verifier imports and

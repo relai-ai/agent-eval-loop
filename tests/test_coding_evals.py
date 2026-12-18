@@ -491,6 +491,72 @@ class CodingEvalsTest(unittest.TestCase):
         self.assertNotEqual(ran.returncode, 0)
         self.assertIn("outside the protected globs", ran.stderr)
 
+    def test_git_fixture_requires_a_tracked_snapshot_file(self):
+        task = fill_task(self.project, self.src, self.bundle())
+        path = task / "tests" / "params.json"
+        params = json.loads(path.read_text())
+        for name in ("tests/missing.py", "calc.py"):
+            params["git_fixtures"] = [name]
+            path.write_text(json.dumps(params))
+            self.assertIn("git_fixtures", protect(self.src["repo"], self.src["start"], task).stderr)
+            self.assertIn("git_fixtures", self.check(task).stdout)
+
+    @unittest.skipUnless(have_pytest(), "pytest is not installed on this host")
+    def test_git_fixture_is_restored_and_checked_against_the_bundle_even_after_caching(self):
+        bundle = self.bundle()
+        task = fill_task(self.project, self.src, bundle)
+        path = task / "tests" / "params.json"
+        params = json.loads(path.read_text())
+        name = "tests/test_calc.py"
+        params["git_fixtures"] = [name]
+        path.write_text(json.dumps(params))
+        saved = protect(self.src["repo"], self.src["start"], task)
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        self.assertFalse((task / "tests/protected" / name).exists())
+        checked = self.check(task)
+        self.assertEqual(checked.returncode, 0, checked.stdout)
+        ws = self.workspace(bundle)
+        (ws / name).write_text("raise RuntimeError()")
+        result = self.verify(task, ws)
+        self.assertEqual(result["reward"]["tests-untouched"], 0)
+        self.assertEqual(result["reward"]["no-regressions"], 1)
+        self.assertEqual((ws / name).read_text(), TEST_CALC)
+        params = json.loads(path.read_text())
+        params["protected_manifest"][name]["sha256"] = "0" * 64
+        path.write_text(json.dumps(params))
+        self.assertIn("differs from the manifest", self.check(task).stdout)
+        (ws / name).unlink()
+        self.assertIn("does not match", self.verify(task, ws)["errors"]["no-regressions"])
+
+    def test_regression_feedback_keeps_late_assertions_after_early_warnings(self):
+        bundle = self.bundle()
+        task = fill_task(self.project, self.src, bundle)
+        path = task / "tests" / "params.json"
+        params = json.loads(path.read_text())
+        params["suite"]["command"] = "printf '%05000d' 1 >&2 && echo 'Assertion failed' && exit 1"
+        path.write_text(json.dumps(params))
+        result = self.verify(task, self.workspace(bundle))
+        self.assertIn("Assertion failed", result["feedback"]["no-regressions"])
+
+    def test_suite_keeps_assertion_context_before_unrelated_failures_and_summary(self):
+        bundle = self.bundle()
+        task = fill_task(self.project, self.src, bundle)
+        path = task / "tests" / "params.json"
+        params = json.loads(path.read_text())
+        params["suite"]["command"] = ("printf '%05000d' 1; echo 'FAIL tests/value.test.ts'; "
+                                      "echo 'AssertionError: expected 3 to equal 4'; "
+                                      "printf '%06000d' 1; echo; echo 'AssertionError: unexpected key'; "
+                                      "printf '%04000d' 1; echo '2 tests failed'; exit 1")
+        path.write_text(json.dumps(params))
+        result = self.verify(task, self.workspace(bundle))
+        feedback = result["feedback"]["no-regressions"].split("Output excerpt:")[-1]
+        self.assertEqual(result["reward"]["no-regressions"], 0)
+        self.assertIn("tests/value.test.ts", feedback)
+        self.assertIn("expected 3 to equal 4", feedback)
+        self.assertIn("unexpected key", feedback)
+        self.assertIn("2 tests failed", feedback)
+        self.assertLess(len(feedback), 1600)
+
     def test_primary_must_score_the_workspace(self):
         task = fill_task(self.project, self.src, self.bundle())
         toml = (task / "task.toml").read_text().replace('primary = "fixes-the-bug"', 'primary = "code-review"')

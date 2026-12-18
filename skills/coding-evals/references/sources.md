@@ -52,20 +52,20 @@ the change; a request taken from a linked issue is verbatim, one you write is `s
 
 ## Screen many candidates
 
-For more than a few candidates from one repository, `screen.py` (`relai/README.md`, Checkers)
-keeps one record of every candidate and why it was kept or dropped, so a later round does not
-screen the same changes again. `inventory` lists changes that touch tests and other files
-together from git history alone; reviews, linked issues and closed earlier attempts come from
-the host, when there is one. `replay` runs the checks of *Check the first attempt* in offline
-containers, from the repository's profile (`relai/docs/files.md`, *A repository profile*). Write
-and check the profile before the first replay: it is also where the tasks' shared setup is
-validated once.
+Start with `screen.py <repo> status` and reuse decisions whose evidence and purpose still apply.
+`inventory` finds changes touching tests and other files together using git alone. Shortlist
+by the requested coverage and difficulty, using subjects, paths and known corrections. Fetch
+independent PRs, issues and earlier attempts concurrently for that subset. Read the diffs and
+check fairness below before proposing any task. Expand the search for gaps and replacements
+until the requested coverage is met, or finish the agreed search for an exhaustive review.
+Record why candidates were kept or dropped. Leave unexamined candidates in the inventory.
+A count and the filter used can explain why a group fell outside scope.
 
-Use `replay` (passing several candidate ids in one call to run them concurrently) to rank several
-candidates before building any, or with `--attempt` to run an earlier attempt. For a
-single candidate that is already chosen and has no earlier attempt, skip it: `scaffold.py` then
-`controls.py --only start,reference` proves the same thing on the task's own hidden tests, in the
-image the task will use.
+Use `screen.py replay` when the result could change selection. Pass several ids together for
+concurrent offline runs with the [checked profile](../SKILL.md#coordinate-a-build). For already
+chosen tasks, even a whole batch, skip preliminary replay unless there is an earlier attempt.
+The task's own [controls](task-format.md#validation) check the start and fix on its final hidden
+tests. Keep the earlier-attempt check below wherever it applies.
 
 ## Read the fix's tests before proposing a task
 
