@@ -48,6 +48,54 @@ compare, or an agreement covers it.
 To improve a team's setup against these tasks, use the [improve skill](../improve/SKILL.md) with the
 setup files as its scope ([comparing](references/comparing.md)).
 
+## Coordinate a build
+
+For a shortlist, stop at selection evidence. For a build, start
+[screening](references/sources.md#screen-many-candidates) alongside setup. For
+**preselected fixes**, start parallel work immediately when the host and budget allow.
+
+- Authors take the selected sources and prepare [batch inputs](../start/template/docs/files.md#preselected-batches).
+  Send each applicable request and its source evidence directly for
+  [pre-build review](references/review-coding-task.md#before-building). Prepare hidden
+  tests and alternative fixes for cleared tasks. Give authors the whole queue while
+  the coordinator handles shared setup. Take the next unclaimed task when free.
+- The coordinator checks the [repository profile](../start/template/docs/files.md#a-repository-profile)
+  with `repo_profile.py` before replay or assembly. For preselected starts with the same
+  setup, launch their first commands together as soon as the profile is ready. Count
+  these workers against the shared limit. For large histories with a common ancestor
+  use `--shared-history` for both profiling and batch assembly. Check the project's install steps, required
+  system tools and test runner defaults up front. Put setup that needs no source
+  files in shared image layers. While the check runs, adapt the [shared judges and
+  preview examples](references/checks.md#shared-judges) and prepare common controls once.
+- An independent reviewer checks requests [when applicable](references/sources.md#read-the-fixs-tests-before-proposing-a-task)
+  and inspects shared setup and prepared tests as they arrive. Give the reviewer requirements
+  and evidence without authors' conclusions. Confirm against the final files.
+
+Assemble cleared tasks together with `scaffold.py --batch`. Reuse a validated example
+with `--like` and, for applicable probes, `--reuse-control ID`. If the setup is uncertain,
+validate one example first while authors continue. When alone, prepare the next task
+while controls run.
+
+Run `check_task.py` on ready tasks, then run [validation](references/task-format.md#validation)
+alongside [independent review](references/review-coding-task.md). Compare shared inputs
+with `check_task.py --like <example>`. Group tasks in one `controls.py --record` call
+within the shared worker limit. If any first commands still need review, use
+`--preflight` to catch broken starts before grading. Inspect held
+tasks while the others run. Include `--preview` for controls needing full verifier
+output checks. Reviewers can check shared files once and confirm task differences and
+pending results as each record appears. Record common decisions once and link the
+evidence. Take cleared tasks through [sign-off and freeze](#one-task-record-two-decisions)
+while others continue.
+
+For a batch, record stage start and finish times in `STATUS.md` or link existing logs. Note time
+waiting for user input, time to first freeze, and which findings caused edits or reruns.
+Report elapsed time from the clock, since stages overlap. Flag any resource warnings
+when comparing timings. Before parallel work, the build commands check host load.
+Profiling, replay and validation also compare estimated worker demand and current
+container usage with engine capacity when available. A warning leaves the run
+unchanged. For a repeat, wait for competing work to finish or lower `--jobs`
+if the comparison allows it.
+
 ## Keep the user oriented
 
 At each checkpoint and when a long step starts, show the stages the request covers, mark the
@@ -159,18 +207,17 @@ Carry forward scope, budget and approvals from the request, `relai/decisions.md`
 agreement. Combine unresolved scope and task selection in one checkpoint when the evidence is
 ready; ask about check previews once validation and the independent review are done, unless
 already covered or delegated.
-Approval of a task list alone does not approve unseen scoring. When nothing says how
-involved the user wants to be, offer at the first checkpoint to delegate task-list and check
-approval to a fresh independent review, reporting the results afterwards
-([delegated approvals](../start/template/README.md#working-with-the-user)); record the choice in
-`decisions.md`. Present discovered facts first
-([scope](references/scope.md)); ask only about uncovered choices or material changes. The run
-plan ([scope](references/scope.md), *Ask the run plan*) changes the runs, not the tasks: when
-paid runs are planned, ask it at the task-list checkpoint, and the full-run budget after the
-pilot unless an approved budget covers the pilot's estimate; keep building meanwhile. After the first run, show the
-real-trial judge checks. Name the credentials needed as instructions (export them, use the team's secrets tool, or add them
-to `relai/.env`) and continue work
-that does not need them.
+Approval of a task list alone does not approve unseen scoring. When the user has not chosen
+how to participate, offer to have them review both decisions, review exceptions only, or
+[delegate both approvals](../start/template/README.md#working-with-the-user). For exceptions
+only, record which scenarios and scoring rules the independent reviewer may approve in
+`decisions.md`. Report those approvals and ask the user about choices outside those bounds.
+Present discovered facts first ([scope](references/scope.md)). When paid runs are planned,
+ask about the run plan at the task-list checkpoint and the full-run budget after the pilot
+unless an approved budget covers the pilot's estimate. Keep building meanwhile. After the
+first run, show the real-trial judge checks. Explain how to provide credentials (export them,
+use the team's secrets tool, or add them to `relai/.env`) and continue work that does not
+need them.
 
 At review checkpoints, use the shared [reviewable handoff](../start/template/README.md#working-with-the-user)
 for a guided batch or suitable app view of tasks and scoring. Surface consequential open
@@ -187,7 +234,7 @@ repository outside the scope.
 
 ## One task record, two decisions
 
-Use each task's `README.md` as its evolving design and validation record; reuse an existing
+Use each task's `README.md` as its evolving design and validation record. Reuse an existing
 equivalent record rather than create separate task-design and check-preview documents. Keep it
 in two sections: *Evidence* (provenance, request origin, commands, raw validation output, links
 to health runs) and *Author notes* (intended checks, reasoning, validity risks), which the
@@ -207,29 +254,21 @@ that [sources](references/sources.md) names, and show its verdicts with the tabl
 Unless already authorized, obtain task selection approval before building; paid runs follow the
 run plan (*Ask the user*).
 
-**Before freezing**, add the [validation evidence](references/task-format.md#validation), each
+**Before freezing**, use `check_task.py --review` on the final files for the revision and
+local control summary. Link the raw record and explain gaps or surprises. Add the remaining
+[validation evidence](references/task-format.md#validation), each
 hidden test's assertion, protected/restored/scope globs and judge rubrics to that same record,
-using links where the artifacts already say it. When several tasks share a builder (one
-repository, one generator), build, validate and review one of them first and fix what its
-review finds in the builder before building the rest: most findings concern the shared setup,
-and each one found late lands on every task and repeats its validation; record the shared setup
-in the repository's profile (`relai/docs/files.md`, *A repository profile*) and check it with
-`repo_profile.py` before the first task, and start each later task from the validated one
-with `scaffold.py --like`. Start the fresh independent
-[review](references/review-coding-task.md) once a task passes `check_task.py`; it can run
-alongside the health and validity checks, marking the controls pending until their results
-exist, and the reviewer or a scoped follow-up review closes that check on the final task once
-they do. Resolve each finding (fix it, or record why not). Every change after the review, not
-only blocking fixes, is confirmed by the reviewer or a fresh review scoped to that change, which
-also says which checks to rerun. Record the reviewed revision in the task record and freeze only
-that revision, so the user approves a reviewed task once. Then preview every judge's
+using links where the artifacts already say it. Resolve each [review](#coordinate-a-build)
+finding (fix it, or record why not). Have the reviewer or a fresh reviewer confirm every
+subsequent change and identify which checks to rerun. They can focus on the change.
+Record the reviewed revision in the task record. Then preview every judge's
 rubric summary and its calibration agreement when recorded, the review's verdict and what changed
-after it, and any unexpected control score; summarize expected scores per task. Following the
+after it, and any unexpected control score. Summarize expected scores per task. Following the
 shared [decision-effort rule](../start/template/README.md#working-with-the-user), ask about
 scoring and coverage choices still needing approval, in manageable subsets. If sign-off changes
-a task, review the change before freezing. Freeze only the approved, validated subset. A delegated
-reviewer can cover preview approval and independent review in one pass when both are delegated;
-unresolved tasks stay pending.
+a task, review the change before freezing. Freeze only approved, validated revisions that
+match the review. A delegated reviewer can cover preview approval and independent review
+in one pass when both are delegated. Keep unresolved tasks pending.
 
 ## After the first run
 

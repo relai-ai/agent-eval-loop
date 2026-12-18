@@ -3,9 +3,20 @@
 
 Usage:
   python3 relai/bin/controls.py relai/tests/<id> [relai/tests/<id> ...] [--engine docker|podman]
-          [--only ID[,ID...]] [--plan]
-          [--jobs N] [--fresh]
+          [--only ID[,ID...] | --preflight] [--plan]
+          [--jobs N] [--fresh] [--record] [--preview ID[,ID...]]
   python3 relai/bin/controls.py relai/tests/<id> --clean
+
+Each task gets its record as soon as its controls and retries finish. With --record, a complete passing
+run also updates the evidence section of its unfrozen scaffold README.
+
+--preview runs the full verifier for each named control, checks all scores, feedback and errors as
+check_task.py --results does and saves the feedback locally with the scores. This may include test
+output. A checked preview survives edits outside its control inputs and task.toml.
+
+--preflight runs first-command before the verifiers. A nonzero exit holds just that task for review,
+writes a partial record and makes the batch exit nonzero. After checking the original failure, run
+without --preflight to finish. Matching passes, including the original runnable command, carry forward.
 
 Each control starts a new container from the image of the task's environment/ with no network and the
 task's CPUs and memory, changes the workspace, runs tests/test.sh as the verifier does, and compares
@@ -39,17 +50,18 @@ controls/controls.json (the coding-evals skill, task-format.md *Validation*):
                  "hide": true}]}
 
 Controls run several at a time, each in its own container: as many as the engine's CPUs and memory hold at
-the task's limits (2 CPUs and 4 GB each when the task sets none), at most 8, or --jobs N. A control that
+the task's limits (2 CPUs and 4 GiB each when the task sets none), at most 8, or --jobs N. A control that
 fails while others run is run once more alone, and that second result is the one recorded.
 
-Given several tasks, it runs all their controls in one pool and writes each task's record, so a batch
-takes about as long as its slowest control.
+Image builds and controls share one pool. Each task's controls can start when its image is ready.
+The runner writes each task's record as soon as its results are final.
 
 first-command also lists what the command left in the workspace (`git status --porcelain --ignored`) in
 the record, and names any path under the task's protected or restore globs. When the repository's profile
 check (repo_profile.py) already ran the same command to the end, with the profile the task records and on
-the same installed state (the task's start commit, or one whose install_files are identical), the control
-takes that result and does not run the command again; --fresh runs it.
+the exact start commit, the control takes that result. --fresh runs it again.
+Within one task, identical full verifier previews can share one execution. Each expectation is
+checked separately. The record identifies the original with shared_with. Use --fresh for independent runs.
 
 A control that passed before is not run again while everything it reads is unchanged: environment/, the
 settings and scores it uses from task.toml, and for its own steps the code files under tests/ (judge rubrics
@@ -71,24 +83,30 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import hashlib
 import json
 import math
+import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _history import checkout_layers, checkout_tag
 from _common import (
+    file_sha256, REPO_KEY_RE,
     HIDING_METHODS, JUNK_DIRS, controls_record, declared_evaluators, dir_digest, exit_on_sigterm, fail, glob_regex,
-    load_controls, load_json, load_profile, load_toml, profile_digest, relai_root, test_key, walk_files,
+    frozen_state, load_controls, load_json, load_profile, load_toml, profile_digest, relai_root, test_key, walk_files,
 )
 
 FIRST_COMMAND_TIMEOUT = 300
@@ -114,8 +132,59 @@ class Engine:
             return None, f"{partial}\ntimed out after {timeout} s".lstrip("\n")
         return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
-    def build(self, context: Path, tag: str) -> None:
-        code, out = self.call("build", "-t", tag, "-f", str(context / "Dockerfile"), str(context))
+    @functools.cached_property
+    def info(self) -> tuple[int | None, str]:
+        """Read capacity as part of the existing engine availability check."""
+        fields = ("{{.Host.CPUs}} {{.Host.MemTotal}} {{.Store.ContainerStore.Running}}" if Path(self.cli).name == "podman"
+                  else "{{.NCPU}} {{.MemTotal}} {{.ContainersRunning}}")
+        return self.call("info", "--format", fields)
+
+    @functools.cached_property
+    def capacity(self) -> tuple[float, float, int] | None:
+        """Engine CPUs, memory in MiB and running containers."""
+        return self.parse_capacity(*self.info)
+
+    @functools.cached_property
+    def scheduling_capacity(self) -> tuple[float, float, int] | None:
+        """Keep the previous worker default on engines with different info fields."""
+        if Path(self.cli).name == "podman" or self.info[0] != 0:
+            return self.parse_capacity(*self.call("info", "--format", "{{.NCPU}} {{.MemTotal}}"))
+        return self.capacity
+
+    @staticmethod
+    def parse_capacity(code: int | None, out: str) -> tuple[float, float, int] | None:
+        try:
+            cpu, memory, *running = out.split()
+            cpus, mib = float(cpu), float(memory) / (1024 * 1024)
+            if code == 0 and all(math.isfinite(n) and n > 0 for n in (cpus, mib)):
+                return cpus, mib, int(running[0]) if running else 0
+        except ValueError:
+            pass
+        return None
+
+    @functools.cached_property
+    def usage(self) -> tuple[float, float] | None:
+        """Sample other containers without collecting names, IDs or command lines."""
+        try:
+            code, out = self.call("stats", "--no-stream", "--format", "{{.CPUPerc}} {{.MemUsage}}", timeout=3)
+        except OSError:
+            return None
+        if code != 0:
+            return None
+        cpus = mib = 0.0
+        for line in out.splitlines():
+            match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)%\s+([0-9]+(?:\.[0-9]+)?)\s*((?:[KMGT]i?)?B)(?:\s*/.*)?",
+                                 line.strip(), re.I)
+            if not match:
+                return None
+            cpu, size, unit = match.groups()
+            cpus += float(cpu) / 100
+            scale = 1024 if "i" in unit.lower() else 1000
+            mib += float(size) * scale ** "BKMGT".index(unit[0].upper()) / (1024 * 1024)
+        return (cpus, mib) if math.isfinite(cpus) and math.isfinite(mib) else None
+
+    def build(self, context: Path, tag: str, recipe: Path | None = None) -> None:
+        code, out = self.call("build", "-t", tag, "-f", str(recipe or context / "Dockerfile"), str(context))
         if code != 0:
             raise RuntimeError(f"building environment/ failed: {out.strip()[-800:]}")
 
@@ -171,8 +240,10 @@ class Engine:
 
 def find_engine(requested: str | None) -> Engine:
     for cli in [requested] if requested else ["docker", "podman"]:
-        if cli and shutil.which(cli) and subprocess.run([cli, "info"], capture_output=True).returncode == 0:
-            return Engine(cli)
+        if cli and shutil.which(cli):
+            engine = Engine(cli)
+            if engine.info[0] == 0 or engine.call("info")[0] == 0:
+                return engine
     fail("no running docker- or podman-compatible container engine (name one with --engine)")
 
 
@@ -284,6 +355,27 @@ def verdict(expect: dict, scores: dict) -> tuple[bool, str]:
     return not misses, "; ".join(misses)
 
 
+def preview_outputs(engine: Engine, name: str, task: Path, scores: dict, case: str) -> tuple[dict, list[str]]:
+    """Validate the full output inside the control's lifetime, without copying container paths to the host."""
+    from check_task import Report, validate_verifier_outputs
+
+    report = Report()
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "reward.json").write_text(json.dumps(scores), encoding="utf-8")
+        for filename in ("feedback.json", "errors.json"):
+            path = "/logs/verifier/" + filename
+            code, raw = engine.run(name, f"if test -e {path}; then head -c 1048577 {path}; else echo '{{}}'; fi",
+                                   timeout=10)
+            if code != 0 or len(raw.encode()) > 1048576:
+                return {}, [f"cannot preview {filename} (read failed or larger than 1 MiB)"]
+            (root / filename).write_text(raw, encoding="utf-8")
+        validate_verifier_outputs(root, load_toml(task / "task.toml"), case, report)
+        if report.errors:
+            return {}, report.errors
+        return {"feedback": load_json(root / "feedback.json"), "warnings": report.warnings}, []
+
+
 def run_control(engine: Engine, image: str, task: Path, settings: dict, control: dict) -> dict:
     began = time.monotonic()
     workspace, user = settings["workspace"], settings["agent_user"]
@@ -306,7 +398,7 @@ def run_control(engine: Engine, image: str, task: Path, settings: dict, control:
             if at_risk:
                 detail += (f"; it left {len(at_risk)} path(s) under the protected or restore globs, which the "
                            f"verifier deletes or scores as changed tests: {', '.join(at_risk[:5])}")
-            return {"id": "first-command", "ok": ok, "detail": detail, "output_tail": output.strip()[-600:],
+            return {"id": "first-command", "ok": ok, "exit": code, "detail": detail, "output_tail": output.strip()[-600:],
                     "left": left[:200], "left_under_protected_or_restore": at_risk,
                     "seconds": round(time.monotonic() - began, 1)}
         engine.run(name, "mkdir -p /tests /logs/verifier /logs/agent /tmp/relai-controls")
@@ -326,7 +418,7 @@ def run_control(engine: Engine, image: str, task: Path, settings: dict, control:
             if code != 0:
                 return {"id": control["id"], "ok": False, "detail": f"{label} failed (exit {code}): "
                         f"{output.strip()[-400:]}", "seconds": round(time.monotonic() - began, 1)}
-        only = "" if control.get("full") or not control.get("expect") else (
+        only = "" if settings.get("preview") or control.get("full") or not control.get("expect") else (
             " --only " + shlex.quote(",".join(sorted(control["expect"]))))
         code, output = engine.run(name, f"bash /tests/test.sh{only}", timeout=7200)
         _, reward = engine.run(name, "cat /logs/verifier/reward.json")
@@ -345,8 +437,16 @@ def run_control(engine: Engine, image: str, task: Path, settings: dict, control:
             return {"id": control["id"], "ok": False, "detail": f"no reward.json (test.sh exit {code}): "
                     f"{output.strip()[-400:]}", "seconds": round(time.monotonic() - began, 1)}
         ok, misses = verdict(control["expect"], scores)
+        evidence = {}
+        if settings.get("preview"):
+            preview, errors = preview_outputs(engine, name, task, scores, control["id"])
+            if errors:
+                ok = False
+                misses = "; ".join(filter(None, [misses, *errors]))
+            else:
+                evidence["preview"] = preview
         return {"id": control["id"], "ok": ok, "expected": control["expect"], "scores": scores,
-                "detail": misses or "as expected", "seconds": round(time.monotonic() - began, 1)}
+                "detail": misses or "as expected", "seconds": round(time.monotonic() - began, 1), **evidence}
     except RuntimeError as exc:
         return {"id": control["id"], "ok": False, "detail": str(exc), "seconds": round(time.monotonic() - began, 1)}
     finally:
@@ -405,12 +505,15 @@ def tests_digest(task: Path) -> str:
 def control_keys(task: Path, settings: dict, controls: list[dict]) -> dict:
     """For each control id, a digest of everything that control reads, so an unchanged control can be reused."""
     shared = {"environment": dir_digest(task / "environment", frozenset()), "settings": settings}
+    coding = (load_toml(task / "task.toml").get("metadata", {}).get("relai", {}) or {}).get("coding") or {}
     tests = tests_digest(task)
     solution = dir_digest(task / "solution", frozenset()) if (task / "solution").is_dir() else None
     keys = {}
     for control in controls:
         reads = {**shared, "control": control}
-        if control["id"] != "first-command":
+        if control["id"] == "first-command":
+            reads["start"] = [coding.get(k) for k in ("repo", "start_commit", "profile")]
+        else:
             reads["tests"] = tests
         if control.get("solve"):
             reads["solution"] = solution
@@ -420,21 +523,67 @@ def control_keys(task: Path, settings: dict, controls: list[dict]) -> dict:
     return keys
 
 
+def worker_limits(settings: dict) -> tuple[float, float]:
+    def limit(value, fallback):
+        return value if isinstance(value, (float, int)) and value > 0 and math.isfinite(value) else fallback
+    return limit(settings.get("cpus"), ASSUMED_CPUS), limit(settings.get("memory_mb"), ASSUMED_MEMORY_MB)
+
+
 def default_jobs(engine: Engine, settings: dict) -> int:
-    code, out = engine.call("info", "--format", "{{.NCPU}} {{.MemTotal}}")
-    try:
-        cpus, memory = (float(part) for part in out.split())
-    except ValueError:
+    if not engine.scheduling_capacity:
         return 1
-    by_cpu = cpus // (settings["cpus"] or ASSUMED_CPUS)
-    by_memory = memory // ((settings["memory_mb"] or ASSUMED_MEMORY_MB) * 1024 * 1024)
-    return int(max(1, min(MAX_JOBS, by_cpu, by_memory))) if code == 0 else 1
+    cpus, memory, _ = engine.scheduling_capacity
+    cpu, mib = worker_limits(settings)
+    return int(max(1, min(MAX_JOBS, cpus // cpu, memory // mib)))
 
 
-def profile_proof(relai_dir: Path, task: Path, control: dict) -> dict | None:
+def warn_contention(stage: str, workers: int, engine: Engine | None = None,
+                    settings: list[dict] | None = None) -> bool:
+    """Warn about likely pressure without changing the worker pool or the grading record."""
+    if workers < 2:
+        return False
+    reasons = []
+    suggested = workers
+    host = os.cpu_count()
+    if host:
+        if engine is None and workers > host:
+            reasons.append(f"{workers} workers on {host} host CPUs")
+            suggested = host
+        try:
+            load = os.getloadavg()[0]
+            if load >= host:
+                reasons.append(f"One-minute host load is {load:.1f} on {host} CPUs")
+        except (AttributeError, OSError):
+            pass
+    if isinstance(engine, Engine) and engine.capacity:
+        cpus, memory, running = engine.capacity
+        used = engine.usage if running else None
+        limits = [worker_limits(item) for item in settings] if settings else [worker_limits({})] * workers
+        for index, (total, unit) in enumerate([(cpus, "CPUs"), (memory, "MiB")]):
+            busy = used[index] if used else 0
+            peak = 0
+            for count, value in enumerate(sorted((pair[index] for pair in limits), reverse=True)[:workers]):
+                peak += value
+                if peak + busy > total:
+                    suggested = min(suggested, count)
+            if peak + busy > total:
+                reason = f"Estimated peak {peak:g} {unit}"
+                if busy:
+                    reason += f" plus {busy:.2f} {unit} used by other containers"
+                reasons.append(f"{reason} exceeds engine capacity of {total:g} {unit}")
+    if not reasons:
+        return False
+    advice = f"Try --jobs {suggested}" if 0 < suggested < workers else "Try fewer workers or wait for other work to finish"
+    print(f"warning: possible resource contention during {stage} with {workers} parallel workers. "
+          + ". ".join(reasons) + f". {advice}. Continuing with the requested settings.", file=sys.stderr, flush=True)
+    return True
+
+
+def profile_proof(relai_dir: Path, task: Path, control: dict, settings: dict) -> dict | None:
     """The first-command control's result taken from the repository's profile check, when that check ran the
-    same command, finished it, and ran on the same installed state as this task's start commit."""
-    coding = (load_toml(task / "task.toml").get("metadata", {}).get("relai", {}) or {}).get("coding") or {}
+    same command to completion on the exact start commit."""
+    config = load_toml(task / "task.toml")
+    coding = (config.get("metadata", {}).get("relai", {}) or {}).get("coding") or {}
     key, start = coding.get("repo"), coding.get("start_commit")
     path = relai_dir / "work" / "profiles" / f"{key}.json"
     if control.get("stand_in") or not key or not start or not path.is_file():
@@ -445,44 +594,110 @@ def profile_proof(relai_dir: Path, task: Path, control: dict) -> dict | None:
         if problems or not profile or checked.get("profile") != profile_digest(relai_dir, key) \
                 or coding.get("profile") != checked.get("profile"):
             return None
+        limits = checked.get("limits", {})
+        if any(settings[k] != limits.get(k) for k in ("cpus", "memory_mb")):
+            return None
+        if settings["agent_user"] != profile["user"] or settings["workspace"] != profile["workspace"]:
+            return None
+        if checked["commit"] != start:
+            checked = checked["starts"][start]
+        if not checked.get("ok", True):
+            return None
         runs = next((entry["runs"] for entry in checked["commands"].values()
                      if entry["command"] == control["command"]), None)
         if not runs or any(run["exit"] in (None, 126, 127) or run["seconds"] > control["timeout"] for run in runs):
             return None
-        if checked["commit"] != start:
-            git_dir = relai_dir / "work" / "screening" / key / "repo.git"
-            if not profile["install_files"] or not git_dir.is_dir():
-                return None
-            for name in profile["install_files"]:
-                blobs = [subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{commit}:{name}"], cwd=git_dir,
-                                        capture_output=True, text=True).stdout.strip()
-                         for commit in (checked["commit"], start)]
-                if not blobs[0] or blobs[0] != blobs[1]:
-                    return None
+        if checked["commit"] != start or any(run["exit"] != runs[0]["exit"] for run in runs):
+            return None
         return {"id": "first-command", "ok": True, "reused": True, "from_profile": True, "ran_at": checked["at"],
-                "seconds": runs[0]["seconds"],
-                "detail": f"exit {runs[0]['exit']} in the profile check at {checked['commit'][:12]}, on the same "
-                          "installed state; not run again for this task"}
+                "exit": runs[0]["exit"],
+                "seconds": runs[0]["seconds"], "output_tail": runs[0].get("output_tail", ""),
+                **({"left_by_commands": checked["left_by_commands"]} if "left_by_commands" in checked else {}),
+                "detail": f"exit {runs[0]['exit']} in the profile check at {checked['commit'][:12]}, on the exact "
+                          "start commit; not run again for this task"}
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
 
 
-def run_controls(engine: Engine, jobs: list[tuple], at_once: int, report) -> dict:
-    """Run (label, image, task, settings, control) jobs, `at_once` at a time, and return results by label; a
-    control that fails beside others is run once more alone."""
-    results, again, engine = {}, [], Stoppable(engine)
-    pool = ThreadPoolExecutor(max_workers=max(1, at_once))
+def cached_checkout(engine: Engine, relai_dir: Path, context: Path) -> str | None:
+    """Substitute the checkout made before install only for the exact layer inputs that built it."""
+    if not (context / "repo.bundle").is_file():
+        return None
     try:
-        running = {pool.submit(run_control, engine, image, task, settings, control): (label, image, task, settings,
-                                                                                      control)
-                   for label, image, task, settings, control in jobs}
-        for future in as_completed(running):
-            job, result = running[future], future.result()
-            if result["ok"] or at_once <= 1 or len(jobs) == 1:
-                results[job[0]] = result
-                report(job[0], result)
+        key = load_toml(context.parent / "task.toml")["metadata"]["relai"]["coding"]["repo"]
+        if not REPO_KEY_RE.fullmatch(key):
+            return None
+        record = relai_dir / "work" / "screening" / key / "history-image.json"
+        if not record.is_file():
+            return None
+        saved = load_json(record)
+        profile, problems = load_profile(relai_dir, key)
+        if problems or not profile or not profile.get("image"):
+            return None
+        source, image = profile["image"], saved["image"]
+        if not checkout_tag(key, image):
+            return None
+        if any(p.name not in {"Dockerfile", "repo.bundle", "start.bundle"} or p.is_symlink()
+               for p in context.iterdir()):
+            return None
+        prefix = "\n".join(checkout_layers(f"FROM {source}", profile, saved["commit"])) + "\n"
+        if hashlib.sha256(prefix.encode()).hexdigest() != saved["recipe"]:
+            return None
+        text = (context / "Dockerfile").read_text()
+        if not text.startswith(prefix) or file_sha256(context / "repo.bundle") != saved["bundle"]:
+            return None
+        for tag, expected in [(source, saved["source"]), (image, saved["id"])]:
+            if not engine.has_image(tag) or engine.image_id(tag) != expected:
+                return None
+        return f"FROM {image}\n" + text[len(prefix):]
+    except (KeyError, TypeError, ValueError, OSError, RuntimeError):
+        return None
+
+
+def build_task_image(engine: Engine, context: Path, image: str, relai_dir: Path | None) -> None:
+    recipe = cached_checkout(engine, relai_dir, context) if relai_dir else None
+    if not recipe:
+        engine.build(context, image)
+        return
+    with tempfile.TemporaryDirectory(prefix="relai-build-") as folder:
+        path = Path(folder) / "Dockerfile"
+        path.write_text(recipe)
+        print(f"{context.parent.name}: reusing the profile checkout before install", flush=True)
+        engine.build(context, image, path)
+
+
+def run_controls(engine: Engine, jobs: list[tuple], builds: dict[str, Path], at_once: int, report,
+                 relai_dir: Path | None = None) -> None:
+    """Share workers between image builds and ready controls. Retry failures alone after the batch."""
+    again, engine = [], Stoppable(engine)
+    pool = ThreadPoolExecutor(max_workers=max(1, at_once))
+    waiting = {image: [] for image in builds}
+    running = {}
+
+    def submit(job):
+        running[pool.submit(run_control, engine, *job[1:])] = job
+
+    try:
+        building = {pool.submit(build_task_image, engine, context, image, relai_dir): image
+                    for image, context in builds.items()}
+        for job in jobs:
+            if job[1] in waiting:
+                waiting[job[1]].append(job)
             else:
-                again.append(job)
+                submit(job)
+        while building or running:
+            done, _ = wait(building.keys() | running.keys(), return_when=FIRST_COMPLETED)
+            for future in done:
+                result = future.result()
+                if future in building:
+                    for job in waiting.pop(building.pop(future)):
+                        submit(job)
+                else:
+                    job = running.pop(future)
+                    if result["ok"] or at_once <= 1 or len(jobs) == 1:
+                        report(job[0], result)
+                    else:
+                        again.append(job)
     except BaseException:
         pool.shutdown(wait=False, cancel_futures=True)
         engine.stop()
@@ -490,23 +705,65 @@ def run_controls(engine: Engine, jobs: list[tuple], at_once: int, report) -> dic
     pool.shutdown()
     for label, image, task, settings, control in again:
         result = {**run_control(engine, image, task, settings, control), "reran_alone": True}
-        results[label] = result
         report(label, result)
-    return results
+
+
+def record_validation(task: Path, relai_dir: Path, record: dict) -> None:
+    """Fill the scaffold's evidence section for a successful full run on an unfrozen task."""
+    key = test_key(task, relai_dir)
+    if key in frozen_state(relai_dir)["tests"] or task != relai_dir / "tests" / task.name:
+        raise ValueError("can only record validation in an unfrozen project task")
+    if (not record["ok"] or record["partial"] or record["task"] != key
+            or record["digest"] != dir_digest(task)):
+        raise ValueError("need a complete passing run on the current revision")
+    path = task / "README.md"
+    if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+        raise ValueError("expected a regular task README.md")
+    text = path.read_text(encoding="utf-8")
+    marker = "\n## Author notes\n"
+    if text.count(marker) != 1 or text.partition(marker)[0].count("\n## Evidence\n") != 1:
+        raise ValueError("expected the scaffold's Evidence and Author notes sections")
+    lines = [f"Local controls on `{record['digest']}`", ""]
+    for result in record["controls"]:
+        source = "profile" if result.get("from_profile") else "reused" if result.get("reused") else "ran"
+        if result["id"] == "first-command":
+            value = result["detail"].split(";", 1)[0]
+            if "stand-in" in result["detail"]:
+                value += " (suite as root in place of the agent command)"
+            if result.get("left_under_protected_or_restore"):
+                value += ", check paths under protected or restore"
+            if "left_by_commands" in result:
+                value += f", {len(result['left_by_commands'])} paths after all profile commands"
+            if "left" in result:
+                value += f", {len(result['left'])} recorded workspace paths"
+        else:
+            value = ", ".join(f"{k}={v}" for k, v in result["scores"].items())
+        lines.append(f"- `{result['id']}` ({source}, {result['seconds']} s) {value}")
+    before, _, after = text.partition(marker)
+    generated = (r"\nLocal controls on `[0-9a-f]{64}`\n\n"
+                 r"(?:- `[a-z0-9._/-]+` \((?:profile|reused|ran), [0-9.]+ s\) [^\n]*\n)+\n$")
+    before = re.sub(generated, "\n", before)
+    path.write_text(before.rstrip() + "\n\n" + "\n".join(lines) + "\n\n" + marker + after, encoding="utf-8")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("task", nargs="+", help="one or more agent-neutral coding task directories")
     parser.add_argument("--engine", help="the container CLI (default: docker, else podman)")
-    parser.add_argument("--only", help="comma-separated control ids to run; the record then marks itself partial")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--preflight", action="store_true", help="hold tasks whose first command exits nonzero")
+    selection.add_argument("--only", help="comma-separated control ids to run; the record then marks itself partial")
     parser.add_argument("--plan", action="store_true", help="print the controls and their commands; run nothing")
     parser.add_argument("--jobs", type=int, help="controls to run at once (default: what the engine's CPUs and "
                                                  "memory hold, at most 8)")
     parser.add_argument("--fresh", action="store_true", help="run every control, reusing no earlier result")
+    parser.add_argument("--preview", help="comma-separated control ids for full verifier output checks")
+    parser.add_argument("--record", action="store_true", help="save passing results in the scaffold README before freeze")
     parser.add_argument("--clean", action="store_true", help="remove these tasks' controls images; run nothing")
     parser.add_argument("--relai-dir")
     args = parser.parse_args()
+    if args.record and (args.only or args.plan or args.clean):
+        parser.error("--record requires a full run")
     tasks = [Path(entry).resolve() for entry in args.task]
     relai_dir = relai_root(args.relai_dir)
     for task in tasks:
@@ -523,10 +780,14 @@ def main() -> int:
             print(f"removed {len(tags)} image(s) of {task.name}")
         return 0
     wanted = set(args.only.split(",")) if args.only else None
+    previews = set(args.preview.split(",")) if args.preview is not None else set()
     states = []
     for task in tasks:
         settings, planned = plan(task)
         controls = [c for c in planned if not wanted or c["id"] in wanted or c["id"].split("/")[0] in wanted]
+        invalid = previews - {c["id"] for c in controls if "command" not in c}
+        if invalid:
+            parser.error(f"{task.name}: preview needs selected verifier controls, got {sorted(invalid)}")
         states.append({"task": task, "settings": settings, "planned": planned, "controls": controls})
     if args.plan:
         for state in states:
@@ -548,11 +809,16 @@ def main() -> int:
 
     def report(label: tuple, result: dict) -> None:
         note = f"reused from {result['ran_at']}" if result.get("reused") else f"{result['seconds']} s"
+        if result.get("shared_with"):
+            note = f"shared with {result['shared_with']}"
         note += ", run again alone" if result.get("reran_alone") else ""
         where = f"{label[0]} " if several else ""
         print(f"{'PASS' if result['ok'] else 'FAIL'} {where}{result['id']}: {result['detail']} ({note})", flush=True)
 
-    jobs = []
+    def short_probe(control):
+        return not (control["id"] in previews or control.get("full") or "no-regressions" in control.get("expect", {}))
+
+    jobs, shared = [], {}
     for state in states:
         task, controls = state["task"], state["controls"]
         state["digest"] = dir_digest(task)
@@ -570,51 +836,121 @@ def main() -> int:
             except (ValueError, AttributeError, TypeError, KeyError):
                 earlier, before = {}, {}
         chosen = {c["id"] for c in controls}
+        state["preview_key"] = hashlib.sha256((task / "task.toml").read_bytes()).hexdigest()
+        if before.get("preview_key") != state["preview_key"]:
+            for result in earlier.values():
+                result.pop("preview", None)
+        for cid in previews:
+            if not earlier.get(cid, {}).get("preview"):
+                earlier.pop(cid, None)
         if args.fresh:
             earlier = {control_id: result for control_id, result in earlier.items() if control_id not in chosen}
         else:
             for control in controls:
                 if control["id"] == "first-command" and control["id"] not in earlier:
-                    proof = profile_proof(relai_dir, task, control)
+                    proof = profile_proof(relai_dir, task, control, state["settings"])
                     if proof:
                         earlier["first-command"] = proof
-        state["earlier"], state["before"] = earlier, before
-        for control in controls:
+        state["earlier"], state["before"], state["results"] = earlier, before, {}
+        pending = {}
+        for control in sorted(controls, key=short_probe):
             if control["id"] in earlier:
+                state["results"][control["id"]] = earlier[control["id"]]
                 report((task.name, control["id"]), earlier[control["id"]])
             else:
-                jobs.append(((task.name, control["id"]), state["image"], task, state["settings"], control))
-    engine, ran = None, {}
-    if jobs:
-        engine = find_engine(args.engine)
+                settings = {**state["settings"], "preview": control["id"] in previews}
+                label = (task.name, control["id"])
+                if settings["preview"] and not args.fresh:
+                    steps = (bool(control.get("solve")), control.get("patch"), control.get("script"))
+                    if steps in pending:
+                        shared.setdefault(pending[steps], []).append(control)
+                        continue
+                    pending[steps] = label
+                jobs.append((label, state["image"], task, settings, control))
+    engine = None
+    failed_tasks = 0
+    by_name = {state["task"].name: state for state in states}
+
+    def publish(state: dict) -> None:
+        nonlocal failed_tasks
+        task, earlier = state["task"], state["earlier"]
+        held = state.get("held", False)
+        results = [{**state["results"][c["id"]], "key": state["keys"][c["id"]]}
+                   for c in state["controls"] if c["id"] in state["results"]]
+        carried = [earlier[c["id"]] for c in state["planned"] if c["id"] not in state["results"] and c["id"] in earlier]
+        passed = sum(r["ok"] for r in results)
+        record = {"task": state["key"], "digest": state["digest"], "at": at,
+                  "engine": engine.cli if engine else state["before"].get("engine"),
+                  "preview_key": state["preview_key"], "partial": bool(args.only) or held,
+                  "ok": not held and passed == len(results), "controls": results + carried}
+        out = state["out"]
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if record["ok"] and not record["partial"] and (len(results) != len(state["planned"]) or
+                                                       dir_digest(task) != state["digest"]):
+            raise ValueError(f"{task.name}: task changed or controls incomplete, run controls again")
+        if args.record and record["ok"]:
+            try:
+                record_validation(task, relai_dir, record)
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                print(f"{task.name}: README not updated: {exc}", file=sys.stderr)
+                failed_tasks += 1
+        if not record["ok"]:
+            failed_tasks += 1
+        with tempfile.TemporaryDirectory(dir=out.parent) as folder:
+            ready = Path(folder) / "record.tmp"
+            ready.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+            ready.replace(out)
+        print(f"{task.name + ': ' if several else ''}{passed} of {len(results)} controls passed; "
+              f"wrote {out}", flush=True)
+
+    def finished(label: tuple, result: dict) -> None:
+        report(label, result)
+        state = by_name[label[0]]
+        state["results"][label[1]] = result
+        for other in shared.get(label, []):
+            duplicate = {**result, "id": other["id"], "expected": other["expect"], "shared_with": label[1],
+                         "seconds": 0.0}
+            if result.get("preview"):
+                ok, misses = verdict(other["expect"], result["scores"])
+                duplicate.update(ok=ok, detail=misses or "as expected")
+            state["results"][other["id"]] = duplicate
+            report((label[0], other["id"]), duplicate)
+        if len(state["results"]) == len(state["controls"]) and not (args.preflight and label[1] == "first-command"):
+            publish(state)
+
+    built = set()
+    warned = False
+
+    def execute(batch: list) -> None:
+        nonlocal engine, warned
+        if engine is None:
+            engine = find_engine(args.engine)
         at_once = args.jobs if args.jobs and args.jobs > 0 else min(
             default_jobs(engine, state["settings"]) for state in states)
-        builds = [(state["task"] / "environment", state["image"]) for state in states
-                  if any(job[2] == state["task"] for job in jobs)
-                  and (args.fresh or not engine.has_image(state["image"]))]
-        if len(builds) == 1:
-            engine.build(*builds[0])
-        elif builds:
-            with ThreadPoolExecutor(max_workers=min(len(builds), max(1, at_once))) as pool:
-                for future in [pool.submit(engine.build, context, tag) for context, tag in builds]:
-                    future.result()
-        ran = run_controls(engine, jobs, at_once, report)
-    failed_tasks = 0
+        if not warned:
+            warned = warn_contention("validation", min(at_once, len(batch)), engine, [job[3] for job in batch])
+        builds = {state["image"]: state["task"] / "environment" for state in states
+                  if any(job[2] == state["task"] for job in batch)
+                  and state["image"] not in built and (args.fresh or not engine.has_image(state["image"]))}
+        run_controls(engine, batch, builds, at_once, finished, None if args.fresh else relai_dir)
+        built.update(builds)
+
+    if args.preflight:
+        first = [job for job in jobs if job[0][1] == "first-command"]
+        if first:
+            execute(first)
+        for state in states:
+            start = state["results"].get("first-command")
+            if start and (not start["ok"] or start.get("exit") != 0):
+                state["held"] = True
+                print(f"{state['task'].name}: inspect first-command before grading", flush=True)
+        jobs = [job for job in jobs if job[0][1] != "first-command" and not by_name[job[0][0]].get("held")]
+
     for state in states:
-        task, earlier = state["task"], state["earlier"]
-        results = [{**(earlier.get(c["id"]) or ran[(task.name, c["id"])]), "key": state["keys"][c["id"]]}
-                   for c in state["controls"]]
-        chosen = {c["id"] for c in state["controls"]}
-        carried = [earlier[c["id"]] for c in state["planned"] if c["id"] not in chosen and c["id"] in earlier]
-        record = {"task": state["key"], "digest": state["digest"], "at": at,
-                  "engine": engine.cli if engine else state["before"].get("engine"), "partial": bool(args.only),
-                  "ok": all(r["ok"] for r in results), "controls": results + carried}
-        state["out"].parent.mkdir(parents=True, exist_ok=True)
-        state["out"].write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-        failed = [r["id"] for r in results if not r["ok"]]
-        failed_tasks += bool(failed)
-        print(f"{task.name + ': ' if several else ''}{len(results) - len(failed)} of {len(results)} controls passed; "
-              f"wrote {state['out']}")
+        if state.get("held") or len(state["results"]) == len(state["controls"]):
+            publish(state)
+    if jobs:
+        execute(jobs)
     return 1 if failed_tasks else 0
 
 

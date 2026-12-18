@@ -14,6 +14,7 @@ the protected manifest, tests/protected/, tests/hidden/). The agent may have cha
     configuration, hooks, attributes or exclude files; untracked files are judged by the start commit's
     .gitignore files;
   - files under "protected" and "restore" are checked against the manifest and put back from tests/protected/
+    or, for git_fixtures, the start tree with a pinned SHA-256,
     by walking the filesystem, through symlinked folders too, and __pycache__ folders are cleared, before any
     command runs; hidden tests are taken out again before the suite runs;
   - before the build and other command checks (format, lint, type check; not the hidden tests or the suite),
@@ -156,7 +157,7 @@ class Task:
                           history_error=self.history_error)
 
     def _git(self, *args: str, index: bool = False, check: bool = True, literal: bool = False, work_tree=None,
-             git_dir=None, stdin: bytes | None = None) -> str:
+             git_dir=None, stdin: bytes | None = None, binary: bool = False) -> str | bytes:
         home = self._git_dir.parent / (self._git_dir.name + "-home")
         home.mkdir(exist_ok=True)
         env = {**os.environ, **CLEAN_GIT_ENV, "GIT_DIR": str(git_dir or self._git_dir),
@@ -172,7 +173,7 @@ class Task:
                              cwd=str(work_tree or self.workspace), capture_output=True, env=env, input=stdin)
         if check and ran.returncode:
             raise CheckError(f"git {' '.join(args[:2])} failed: {tail(ran.stderr.decode(errors='replace'), 400)}")
-        return ran.stdout.decode("utf-8", errors="replace")
+        return ran.stdout if binary else ran.stdout.decode("utf-8", errors="replace")
 
     def _prepare_git(self) -> None:
         """A bare repository of our own whose objects come from the workspace's .git (read-only), so no
@@ -281,7 +282,7 @@ class Task:
     def run(self, command: str, timeout: int = 1800):
         """(exit code, combined output) of a shell command run in the workspace; exit code None on a timeout."""
         proc = subprocess.Popen(command, shell=True, cwd=str(self.workspace), stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, start_new_session=os.name == "posix",
+                                stderr=subprocess.STDOUT, text=True, start_new_session=os.name == "posix",
                                 executable="/bin/bash" if Path("/bin/bash").exists() else None)
         def stop():
             if os.name == "posix":
@@ -293,14 +294,14 @@ class Task:
                 proc.kill()
             proc.communicate()
         try:
-            out, err = proc.communicate(timeout=timeout)
+            out, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             stop()
             return None, f"timed out after {timeout} s"
         except BaseException:
             stop()
             raise
-        return proc.returncode, (out or "") + (err or "")
+        return proc.returncode, out or ""
 
     def score(self, evaluator_id: str, value: float, feedback: str) -> None:
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
@@ -446,7 +447,7 @@ class Task:
             dirs[:] = [d for d in dirs if d not in SKIP_WALK]
 
     def restore_protected(self, record: bool = True) -> list:
-        """Put the snapshot's files back exactly as they were at the start commit, from tests/protected/, except
+        """Put the snapshot's files back exactly as they were at the start commit, except
         those under allowed_changes. The checks that run commands call it first."""
         if self._restored is not None:
             return self._restored
@@ -466,10 +467,16 @@ class Task:
             if entry.get("mode") == "120000":
                 os.symlink(entry["target"], str(full))
                 continue
-            source = HERE / ("setup" if path in self.setup_files else "protected") / path
-            if not source.is_file() or sha256_file(source) != entry.get("sha256"):
-                raise CheckError(f"tests/protected/{path} is missing or does not match params.json's manifest")
-            shutil.copyfile(str(source), str(full))
+            if path in self.params.get("git_fixtures", []) and path not in self.setup_files:
+                data = self._git("cat-file", "blob", f"{self.start}:{path}", binary=True)
+                if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+                    raise CheckError(f"Start fixture {path} does not match params.json's manifest")
+                full.write_bytes(data)
+            else:
+                source = HERE / ("setup" if path in self.setup_files else "protected") / path
+                if not source.is_file() or sha256_file(source) != entry.get("sha256"):
+                    raise CheckError(f"tests/protected/{path} is missing or does not match params.json's manifest")
+                shutil.copyfile(str(source), str(full))
             full.chmod(0o755 if entry.get("mode") == "100755" else 0o644)
         self._restored = done
         if record:
@@ -628,10 +635,6 @@ def protect(repo: str, start: str, task: str) -> int:
         print(f"error: hidden test paths {', '.join(outside)} are outside the protected globs", file=sys.stderr)
         return 1
     globs = list(params["protected"]) + list(params.get("restore") or [])
-    out = tests / "protected"
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
     wanted = []
     for entry in git("ls-tree", "-r", "-z", "--full-tree", start).split("\0"):
         if "\t" not in entry:
@@ -640,6 +643,15 @@ def protect(repo: str, start: str, task: str) -> int:
         mode, kind, obj = info.split()
         if kind == "blob" and matches(path, globs):
             wanted.append((path, mode, obj))
+    fixtures = params.get("git_fixtures", [])
+    regular = {path for path, mode, _ in wanted if mode in ("100644", "100755")}
+    if not isinstance(fixtures, list) or any(not isinstance(p, str) or p not in regular for p in fixtures):
+        print("error: git_fixtures must name regular files selected by protected or restore", file=sys.stderr)
+        return 1
+    out = tests / "protected"
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
     manifest = {}
     if wanted:
         batch = subprocess.run(["git", "-c", "safe.directory=*", "-C", repo, "cat-file", "--batch"],
@@ -655,8 +667,9 @@ def protect(repo: str, start: str, task: str) -> int:
             if mode == "120000":
                 manifest[path] = {"mode": mode, "target": data.decode("utf-8", errors="surrogateescape")}
                 continue
-            (out / path).parent.mkdir(parents=True, exist_ok=True)
-            (out / path).write_bytes(data)
+            if path not in fixtures:
+                (out / path).parent.mkdir(parents=True, exist_ok=True)
+                (out / path).write_bytes(data)
             manifest[path] = {"mode": "100755" if mode == "100755" else "100644",
                               "sha256": hashlib.sha256(data).hexdigest()}
     params["start_commit"], params["protected_manifest"] = start, dict(sorted(manifest.items()))

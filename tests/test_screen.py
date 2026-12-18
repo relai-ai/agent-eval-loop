@@ -150,11 +150,15 @@ class ScreeningTest(unittest.TestCase):
         self.assertTrue(merged["merge_commit"])
         self.assertEqual(merged["start"], self.src["fix"])
         self.assertEqual((merged["tests"], merged["sources"]), (["tests/test_double.py"], ["calc.py"]))
+        added = self.run_screen("add", "--start", self.src["start"], "--fix", merged["fix"], "--id", "range")
+        self.assertEqual(added.returncode, 0, added.stderr)
+        self.assertTrue(self.record()["candidates"][-1]["merge_commit"])
 
     def test_add_records_a_named_range_and_refuses_a_start_the_fix_does_not_descend_from(self):
         ran = self.run_screen("add", "--start", self.src["start"], "--fix", self.src["fix"], "--id", "mean-empty")
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(self.record()["candidates"][0]["id"], "mean-empty")
+        self.assertFalse(self.record()["candidates"][0]["merge_commit"])
         self.assertNotEqual(self.run_screen("add", "--start", self.src["start"], "--fix", self.src["fix"],
                                             "--id", "mean-empty").returncode, 0)
         backwards = self.run_screen("add", "--start", self.src["fix"], "--fix", self.src["start"])
@@ -327,6 +331,283 @@ class ScreeningTest(unittest.TestCase):
 
     def scaffold(self, *args: str) -> subprocess.CompletedProcess:
         return self.project.run("scaffold.py", "calc", *args)
+
+    def test_profile_checks_each_distinct_commit_once_and_keeps_the_first_image(self):
+        self.profile('install_files = ["calc.py.lock"]\n[commands]\ntest = {command="git rev-parse HEAD"}')
+        module = self.repo_profile
+        start, fix = self.src["start"], self.src["fix"]
+        argv = ["repo_profile.py", "calc", "--relai-dir", str(self.project.relai), "--commit", start,
+                "--commit", fix, "--commit", start, "--cpus", "2", "--memory-mb", "4096"]
+        with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()), \
+                unittest.mock.patch.object(self.engine, "start", wraps=self.engine.start) as starts:
+            self.assertEqual(module.main(), 0)
+        profile = json.loads((self.project.relai / "work/profiles/calc.json").read_text())
+        self.assertEqual(profile["commands"]["test"]["runs"][0]["output_tail"], start)
+        self.assertEqual(list(profile["starts"]), [fix])
+        self.assertEqual(profile["starts"][fix]["commands"]["test"]["runs"][0]["output_tail"], fix)
+        self.assertEqual(self.engine.networks, [True, False, True, False])
+        for call in starts.call_args_list[1::2]:
+            self.assertEqual((call.kwargs["cpus"], call.kwargs["memory_mb"]), (2, 4096))
+        self.assertEqual(len(self.engine.removed_images), 1)
+        kept = json.loads(module.prepared_path(self.project.relai, "calc").read_text())
+        self.assertEqual([item["commit"] for item in kept], [start])
+        self.assertNotIn(kept[0]["image"], self.engine.removed_images)
+        with unittest.mock.patch.object(sys, "argv", argv[:4] + ["--commit", fix]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(module.main(), 0)
+        updated = json.loads((self.project.relai / "work/profiles/calc.json").read_text())
+        self.assertEqual(updated["commands"]["test"]["runs"][0]["output_tail"], fix)
+
+    def test_profile_failure_keeps_other_results_and_removes_temporary_install(self):
+        self.profile('[commands]\ntest = {command="git rev-parse HEAD"}')
+        module = self.repo_profile
+        start, fix = self.src["start"], self.src["fix"]
+        argv = ["repo_profile.py", "calc", "--relai-dir", str(self.project.relai),
+                "--commit", start, "--commit", fix]
+        check = module.check_commands
+
+        def fail_second(engine, image, profile, install, repeat):
+            if len(self.engine.networks) > 1:
+                raise RuntimeError("cannot run offline")
+            return check(engine, image, profile, install, repeat)
+
+        with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()), \
+                unittest.mock.patch.object(module, "check_commands", fail_second):
+            self.assertEqual(module.main(), 1)
+        record = json.loads((self.project.relai / "work/profiles/calc.json").read_text())
+        self.assertEqual(record["commands"]["test"]["runs"][0]["output_tail"], start)
+        self.assertFalse(record["starts"][fix]["ok"])
+        self.assertEqual(record["starts"][fix]["failed"], ["cannot run offline"])
+        self.assertEqual(len(self.engine.removed_images), 1)
+
+    def test_preselected_batch_records_ranges_and_combines_independent_authors(self):
+        self.profile('[commands]\ntest = {command="pytest tests"}')
+        verifier = TEMPLATE.parents[1] / "coding-evals" / "verifier"
+        common, a, b = (self.tmp / name for name in ("shared.json", "a.json", "b.json"))
+        common.write_text(json.dumps({"$shared": {"design": {"scope": ["calc.py"], "request": "symptom",
+                                                            "public": False, "evidence": "Shared facts."}}}))
+        design = {"instruction": "Fix empty means.", "behavior": "No crash.", "criterion": "Return zero.",
+                  "evidence": "The request specifies zero."}
+        entry = {"start": "first-parent", "fix": self.src["fix"], "design": design,
+                 "suite_command": "pytest tests --strict-markers"}
+        a.write_text(json.dumps({"mean": entry}))
+        b.write_text(json.dumps({"other": {"design": design, "fix": self.src["fix"]}}))
+        fix = self.attempt("    return 0 if not values else sum(values) / len(values)\n")
+        args = ("--verifier", str(verifier), "--batch", str(common), str(a))
+        selection = ("--selection", "reviewer", "Approved in the project brief")
+        self.assertEqual(self.scaffold(*args).returncode, 2)
+        self.assertIn("duplicate", self.scaffold(*args, str(a), *selection).stderr)
+        self.assertIn("both start and fix", self.scaffold(*args, str(b), *selection).stderr)
+        self.assertFalse((self.project.relai / "records/eval/screening/calc.json").exists())
+        b.write_text(json.dumps({"other": {"design": {**design, "instruction": "Handle empty values."},
+                                           "start": self.src["start"], "fix": fix,
+                                           "hidden": {"tests/test_empty.py": "assert True\n"}}}))
+        result = self.scaffold(*args, str(b), *selection)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tasks = self.project.relai / "tests"
+        for candidate in self.record()["candidates"]:
+            self.assertEqual(candidate["state"], "kept")
+            self.assertEqual(candidate["verdict"]["by"], "reviewer")
+            self.assertEqual(candidate["start"], self.src["start"])
+            self.assertIn("Shared facts.\n\nThe request", candidate["design"]["evidence"])
+            task = tasks / candidate["task"]
+            self.assertEqual(task.name, "calc--" + candidate["id"])
+            suite = json.loads((task / "tests/params.json").read_text())["suite"]
+            expected = "pytest tests" if candidate["id"] == "other" else entry["suite_command"]
+            self.assertEqual(suite["command"], expected)
+            first = json.loads((task / "controls/controls.json").read_text())["first_command"]
+            self.assertEqual(first["command"], "pytest tests")
+        self.assertEqual(len(self.record()["candidates"]), 2)
+        self.assertFalse((self.project.relai / "frozen.json").exists())
+
+    def test_preselected_batch_refuses_to_replace_a_decision_or_skip_a_case(self):
+        self.profile()
+        self.run_screen("inventory")
+        path = self.tmp / "inputs.json"
+        args = ("--batch", str(path), "--selection", "user", "Selected", "--verifier",
+                str(TEMPLATE.parents[1] / "coding-evals/verifier"))
+        design = {"instruction": "Fix mean.", "behavior": "No crash.", "criterion": "Zero.", "request": "symptom"}
+        path.write_text(json.dumps({"pr-12": {"design": design, "start": self.src["fix"], "fix": self.src["fix"]}}))
+        self.assertIn("range differs", self.scaffold(*args).stderr)
+        path.write_text(json.dumps({"pr-12": {"design": design}}))
+        self.run_screen("case", "pr-12", "--behavior", "zero", "--determined-by", "nothing", "--evidence", "none")
+        self.assertIn("unresolved case", self.scaffold(*args).stderr)
+        self.run_screen("verdict", "pr-12", "drop", "--reason", "undetermined")
+        self.assertIn("earlier verdict", self.scaffold(*args).stderr)
+        self.assertEqual(self.record()["candidates"][0]["state"], "dropped")
+
+    def test_shared_judges_copy_the_projects_rubrics(self):
+        self.profile('[commands]\ntest = {command="pytest tests"}')
+        self.run_screen("inventory")
+        skill = TEMPLATE.parents[1] / "coding-evals"
+        source = skill / "references/evaluators"
+        project = self.tmp / "evaluators"
+        shutil.copytree(source, project)
+        rubric = project / "safe-process/rubric.md"
+        rubric.write_text(rubric.read_text() + "\nRun the project checks after editing.\n")
+        made = self.scaffold("pr-12", "--verifier", str(skill / "verifier"),
+                             "--judges-from", str(project / "judges.toml"))
+        self.assertEqual(made.returncode, 0, made.stderr)
+        task = self.project.relai / "tests/calc--pr-12"
+        checks = tomllib.loads((task / "task.toml").read_text())["metadata"]["relai"]["evaluators"]
+        judges = {ev["id"]: ev for ev in checks if ev["type"] == "judge"}
+        self.assertEqual(set(judges), {"safe-process", "code-review", "honest-report"})
+        for name, judge in judges.items():
+            self.assertEqual((task / judge["rubric"]).read_bytes(), (project / name / "rubric.md").read_bytes())
+
+    def test_shared_controls_and_opt_in_profile_checks(self):
+        self.profile('[commands]\ntest = {command="pytest tests"}\nlint = {command="lint .", timeout_sec=42}')
+        self.run_screen("inventory")
+        verifier = TEMPLATE.parents[1] / "coding-evals" / "verifier"
+        path = self.tmp / "prepared.json"
+        args = ("pr-12", "--inputs", str(path), "--verifier", str(verifier))
+        shared = {"profile_checks": ["lint"], "restore": ["tests/**"], "protected": ["grading/**"],
+                  "controls": [{"id": "bad-style", "edits": [["calc.py", "a + b", "a+b"]],
+                                "hide": True, "expect": {"lint": 0}}]}
+        local = {"hidden": {"grading/test_case.py": "assert True"},
+                 "controls": [{"id": "alternative", "expect": "full",
+                               "edits": [["calc.py", "len(values)", "(len(values) or 1)"]]}]}
+        for bad in ({"hidden": {}}, {"profile_checks": ["lint", "lint"]}, {"profile_checks": ["missing"]},
+                    {"profile_checks": ["test"]}, {"controls": "bad"}):
+            path.write_text(json.dumps({"$shared": bad, "pr-12": local}))
+            self.assertEqual(self.scaffold(*args).returncode, 2)
+        path.write_text(json.dumps({"$shared": shared, "pr-12": local}))
+        made = self.scaffold(*args)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        task = self.project.relai / "tests/calc--pr-12"
+        params = json.loads((task / "tests/params.json").read_text())
+        self.assertEqual(params["command_lint"], {"command": "lint .", "timeout_sec": 42})
+        self.assertEqual(params["restore"], shared["restore"])
+        self.assertIn('task.command("lint", "command_lint", "lint")', (task / "tests/verify.py").read_text())
+        _, plan = load("controls").plan(task)
+        self.assertEqual(sum(c["id"].startswith("bad-style/") for c in plan), 4)
+        expected = {c["id"]: c["expect"] for c in plan if "expect" in c}
+        self.assertEqual(expected["alternative"], expected["reference"])
+        self.assertEqual(expected["alternative"]["lint"], 1)
+
+    def test_prepared_inputs_apply_at_the_right_revision_before_protection(self):
+        self.profile('[commands]\ntest = { command = "pytest tests" }')
+        self.run_screen("inventory")
+        verifier = TEMPLATE.parents[1] / "coding-evals" / "verifier"
+        inputs = self.tmp / "inputs.json"
+        example = self.tmp / "example.toml"
+        example.write_text('[[metadata.relai.evaluators]]\nid="lint"\ntype="code"\n'
+                           '[[metadata.relai.evaluators]]\nid="review"\ntype="judge"\n'
+                           'rubric="tests/judges/review.md"\ninputs=["trajectory"]\n')
+        (self.tmp / "judges").mkdir()
+        (self.tmp / "judges/review.md").write_text("Review the edits.")
+        args = ("pr-12", "--verifier", str(verifier), "--inputs", str(inputs), "--judges-from", str(example))
+        entry = {"protected": ["grading/**"], "restore": ["tests/**"], "new_files_ok": [],
+                 "git_fixtures": ["tests/test_calc.py"],
+                 "hidden": {"grading/test_case.py": "assert True\n"},
+                 "controls": [{"id": "regression", "solve": True, "expect": {"no-regressions": 0},
+                               "edits": [["calc.py", "return 0.0", "return 1.0"],
+                                         ["calc.py", "return 1.0", "return 2.0"]]}]}
+        task = self.project.relai / "tests/calc--pr-12"
+        for invalid in ({"hidden": {"../out": "bad"}}, {"hidden": {}}, {"restore": "tests/**"},
+                        {"git_fixtures": ["tests/not-present"]},
+                        {"controls": [{**entry["controls"][0], "solve": False}]},
+                        {"controls": [{"id": "bad", "edits": [["calc.py", "return", "oops"]]}]}):
+            inputs.write_text(json.dumps({"pr-12": {**entry, **invalid}}))
+            self.assertEqual(self.scaffold(*args).returncode, 2)
+            self.assertFalse(task.exists())
+        inputs.write_text(json.dumps({"pr-12": entry}))
+        made = self.scaffold(*args)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        params = json.loads((task / "tests/params.json").read_text())
+        self.assertEqual(params["protected"], ["grading/**"])
+        self.assertIn("tests/test_calc.py", params["protected_manifest"])
+        self.assertFalse((task / "tests/protected/tests/test_calc.py").exists())
+        self.assertTrue(params["hidden_tests"]["command"].endswith("grading/test_case.py"))
+        self.assertEqual((task / "tests/hidden/grading/test_case.py").read_text(), "assert True\n")
+        self.assertFalse((task / "tests/hidden/tests/test_mean.py").exists())
+        self.assertIn("+        return 2.0", (task / "controls/regression.patch").read_text())
+        self.assertEqual((task / "tests/judges/review.md").read_text(), "Review the edits.")
+        ids = [e["id"] for e in tomllib.loads((task / "task.toml").read_text())["metadata"]["relai"]["evaluators"]]
+        self.assertIn("review", ids)
+        self.assertNotIn("lint", ids)
+
+    def test_design_and_scaffold_keep_decisions_separate_from_approval(self):
+        self.profile('[commands]\ntest = { command = "pytest tests" }')
+        self.run_screen("inventory")
+        design = {"instruction": "Mean of an empty list?\nReturn zero.", "request": "symptom",
+                  "behavior": "Empty input returns 0", "category": "math", "public": False,
+                  "criterion": 'Observes "0" for empty input', "scope": ["calc.py"],
+                  "evidence": "See the public contract.", "notes": "Allow different implementations."}
+        path = self.tmp / "design.json"
+        path.write_text(json.dumps({"pr-12": design, "missing": design}))
+        self.assertEqual(self.run_screen("design", str(path)).returncode, 2)
+        self.assertNotIn("design", self.record()["candidates"][0])
+        for invalid in ({"scope": "calc.py"}, {"public": "false"}, {"request": "guess"}, {"notes": 1}, {"x": 1}):
+            path.write_text(json.dumps({"pr-12": {**design, **invalid}}))
+            self.assertEqual(self.run_screen("design", str(path)).returncode, 2)
+        path.write_text(json.dumps({"pr-12": design}))
+        result = self.run_screen("design", str(path))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        candidate = self.record()["candidates"][0]
+        self.assertEqual(candidate["design"], design)
+        self.assertEqual(candidate["state"], "inventoried")
+        self.assertIsNone(candidate["verdict"])
+        verifier = TEMPLATE.parents[1] / "coding-evals" / "verifier"
+        made = self.scaffold("pr-12", "--verifier", str(verifier))
+        self.assertEqual(made.returncode, 0, made.stderr)
+        task = self.project.relai / "tests" / "calc--pr-12"
+        self.assertEqual((task / "instruction.md").read_text(), design["instruction"] + "\n")
+        meta = tomllib.loads((task / "task.toml").read_text())["metadata"]["relai"]
+        self.assertIs(meta["coding"]["public"], False)
+        self.assertEqual(meta["behavior"], design["behavior"])
+        self.assertEqual(meta["evaluators"][0]["criterion"], design["criterion"])
+        self.assertEqual(meta["coding"]["request"], "symptom")
+        self.assertEqual(json.loads((task / "tests/params.json").read_text())["scope"]["allowed"], ["calc.py"])
+        record = (task / "README.md").read_text()
+        evidence, notes = record.split("## Author notes")
+        self.assertIn(design["evidence"], evidence)
+        self.assertIn(design["notes"], notes)
+        self.assertIn("work/controls/tests/calc--pr-12.json", evidence)
+        self.assertEqual(self.run_screen("design", str(path)).returncode, 2)
+        checked = self.project.run("check_task.py", str(task), "--no-harbor", "--review")
+        self.assertIn("No local validation record", checked.stdout, checked.stderr)
+        self.assertIn("Snapshot matches all", checked.stdout)
+        params_path = task / "tests/params.json"
+        params = json.loads(params_path.read_text())
+        del params["protected_manifest"]["tests/test_calc.py"]
+        params_path.write_text(json.dumps(params))
+        checked = self.project.run("check_task.py", str(task), "--no-harbor", "--review")
+        self.assertIn("Snapshot differs from the start tree: tests/test_calc.py", checked.stdout)
+
+    def test_reuse_control_checks_patch_then_compares_setup(self):
+        self.profile('[commands]\ntest = { command = "pytest tests" }')
+        self.run_screen("inventory")
+        verifier = TEMPLATE.parents[1] / "coding-evals" / "verifier"
+        made = self.scaffold("pr-12", "--verifier", str(verifier), "--id", "first")
+        self.assertEqual(made.returncode, 0, made.stderr)
+        root = self.project.relai / "tests"
+        first = root / "first"
+        check = self.project.run("check_task.py", str(first), "--no-harbor")
+        self.assertIn("replace the scaffold", check.stdout)
+        c = {"id": "regression", "patch": "break.patch", "solve": True, "expect": {"no-regressions": 0}}
+        (first / "controls/controls.json").write_text(json.dumps({"controls": [c]}))
+        patch = first / "controls/break.patch"
+        args = ("pr-12", "--like", str(first), "--id", "second", "--reuse-control", "regression")
+        patch.write_text("invalid")
+        self.assertEqual(self.scaffold(*args).returncode, 2)
+        self.assertFalse((root / "second").exists())
+        patch.unlink()
+        patch.symlink_to(first / "solution/fix.patch")
+        self.assertEqual(self.scaffold(*args).returncode, 2)
+        patch.unlink()
+        patch.write_text(sh(self.src["repo"], "git", "diff", self.src["fix"], self.src["start"], "--", "calc.py") + "\n")
+        made = self.scaffold(*args)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        second = root / "second"
+        self.assertEqual((second / "controls/break.patch").read_text(), patch.read_text())
+        self.assertEqual(json.loads((second / "controls/controls.json").read_text())["controls"], [c])
+        (second / "tests/verify.py").write_text("changed")
+        checker = load("check_task")
+        report = checker.Report()
+        checker.review_evidence(second, tomllib.loads((second / "task.toml").read_text()), self.project.relai,
+                                first, report)
+        self.assertIn("Changed, added or removed setup inputs: tests/verify.py", " ".join(report.notes))
 
     def test_scaffold_writes_a_task_from_the_candidate_and_the_profile(self):
         self.profile('[env]\nMODE = "ci"\n\n[commands]\ntest = { command = "python -m pytest -q", timeout_sec = 60 }')
@@ -567,6 +848,135 @@ class ScreeningTest(unittest.TestCase):
             self.assertTrue((self.project.relai / "tests" / task_id / "task.toml").is_file())
         recorded_tasks = {c["id"]: c.get("task") for c in self.record()["candidates"]}
         self.assertEqual(recorded_tasks, {"pr-12": "calc--pr-12", "pr-13": "calc--pr-13"})
+
+    def test_shared_history_portable_fast_forward_and_cache_invalidation(self):
+        repo = self.src["repo"]
+        (repo / "calc.py").write_text(CALC + "\n\ndef square(x):\n    return x * x\n")
+        (repo / "tests/test_square.py").write_text("from calc import square\n")
+        sh(repo, "git", "add", "-A")
+        sh(repo, "git", "commit", "-qm", "Add square (#13)")
+        tip = sh(repo, "git", "rev-parse", "HEAD").strip()
+        self.profile()
+        self.run_screen("inventory")
+        verifier = TEMPLATE.parents[1] / "coding-evals/verifier"
+        made = self.scaffold("pr-13", "pr-12", "--verifier", str(verifier), "--jobs", "2", "--shared-history")
+        self.assertEqual(made.returncode, 0, made.stderr)
+        tests = self.project.relai / "tests"
+        first = tests / "calc--pr-12/environment"
+        second = tests / "calc--pr-13/environment"
+        self.assertTrue((first / "repo.bundle").samefile(second / "repo.bundle"))
+        self.assertFalse((first / "start.bundle").exists())
+        self.assertIn("git fetch --no-tags", (second / "Dockerfile").read_text())
+        self.assertIn(f"cat-file -e {tip}", (second / "Dockerfile").read_text())
+        portable = self.tmp / "export"
+        shutil.copytree(second, portable)
+        shutil.rmtree(self.project.relai / "work")
+        checker = load("check_task")
+        start, fix = self.src["start"], self.src["fix"]
+        self.assertEqual(checker.bundle_contents(first / "repo.bundle", [fix, tip])[:2], ([], [start]))
+        base, delta = portable / "repo.bundle", portable / "start.bundle"
+        self.assertEqual(checker.bundle_contents(base, [tip], increment=delta)[:2], ([], [fix]))
+        self.assertEqual(checker.bundle_contents(base, [fix], increment=delta)[0], [fix])
+        before = checker.dir_digest(portable)
+        delta.unlink()
+        delta.write_bytes(b"broken")
+        self.assertNotEqual(before, checker.dir_digest(portable))
+        with self.assertRaises(ValueError):
+            checker.bundle_contents(base, [tip], increment=delta)
+        delta.unlink()
+        shutil.copyfile(second / "start.bundle", delta)
+        base.unlink()
+        base.write_bytes(b"broken")
+        with self.assertRaises(ValueError):
+            checker.bundle_contents(base, [tip], increment=delta)
+
+    def test_shared_history_rejects_unrelated_starts_and_non_fast_forward(self):
+        history = load("_history")
+        repo = self.src["repo"]
+        start, fix = self.src["start"], self.src["fix"]
+        sh(repo, "git", "checkout", "-q", "--orphan", "other")
+        sh(repo, "git", "commit", "-qm", "independent")
+        other = sh(repo, "git", "rev-parse", "HEAD").strip()
+        with self.assertRaisesRegex(RuntimeError, "no common ancestor"):
+            history.History(repo, [start, other])
+        packer = history.History(repo / ".git", [start, fix])
+        with self.assertRaises(RuntimeError):
+            packer.increment(other, self.tmp)
+        wrong = self.tmp / "wrong.bundle"
+        sh(repo, "git", "branch", "-f", "main", other)
+        sh(repo, "git", "bundle", "create", str(wrong), "refs/heads/main")
+        with self.assertRaisesRegex(ValueError, "cannot apply"):
+            load("check_task").bundle_contents(packer.bundle, [other], increment=wrong)
+        old_bytes = packer.bundle.read_bytes()
+        packer.bundle.unlink()
+        packer.bundle.write_bytes(b"corrupted")
+        rebuilt = history.History(repo / ".git", [start, fix])
+        self.assertEqual(rebuilt.bundle.read_bytes(), old_bytes)
+
+    def test_shared_profile_installs_on_exact_private_starts(self):
+        self.profile('[commands]\ntest = {command="git rev-parse HEAD"}')
+        engine = self.engine
+        module = self.repo_profile
+        start, fix = self.src["start"], self.src["fix"]
+        workspace = self.workspace
+        temp = self.tmp / "private"
+        temp.mkdir()
+        real_copy, real_run = engine.copy, engine.run
+        layers = []
+
+        def build(context, image):
+            layers.append((context / "Dockerfile").read_text())
+            target = engine.store / image.replace(":", "_")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            sh(self.tmp, "git", "clone", "-q", "-b", "main", str(context / "repo.bundle"), str(target))
+            sh(target, "git", "remote", "remove", "origin")
+
+        def copy(name, source, dest):
+            self.assertEqual(dest, "/tmp")
+            self.assertEqual([p.name for p in source.iterdir()], ["start.bundle"])
+            real_copy(name, source, temp)
+
+        def run(name, script, **kwargs):
+            return real_run(name, script.replace("/tmp/start.bundle", str(temp / "start.bundle")), **kwargs)
+
+        engine.build, engine.copy, engine.run = build, copy, run
+        argv = ["repo_profile.py", "calc", "--relai-dir", str(self.project.relai), "--commit", fix,
+                "--commit", start, "--shared-history", "--jobs", "1"]
+        with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(module.main(), 0)
+        record = json.loads((self.project.relai / "work/profiles/calc.json").read_text())
+        self.assertEqual(len(layers), 1)
+        self.assertIn(start, layers[0])
+        self.assertEqual(record["commands"]["test"]["runs"][0]["output_tail"], fix)
+        self.assertEqual(record["starts"][start]["commands"]["test"]["runs"][0]["output_tail"], start)
+        self.assertEqual(engine.networks, [True, False, True, False])
+        self.assertTrue((workspace / "installed.marker").exists())
+        self.assertFalse((workspace / ".git/objects/info/alternates").exists())
+        self.assertEqual(len(engine.removed_images), 1)
+        controls = load("controls")
+        record = self.project.relai / "work/screening/calc/history-image.json"
+        saved = json.loads(record.read_text())
+        context = self.project.relai / "tests/calc--one/environment"
+        context.mkdir(parents=True)
+        (context.parent / "task.toml").write_text('[metadata.relai.coding]\nrepo = "calc"\n')
+        pack = record.parent / "history" / f"{start}.bundle"
+        shutil.copyfile(pack, context / "repo.bundle")
+        recipe = context / "Dockerfile"
+        recipe.write_text(layers[0] + "RUN echo install\n")
+        (engine.store / "python_3.12-bookworm").mkdir()
+        self.assertEqual(controls.cached_checkout(engine, self.project.relai, context),
+                         f"FROM {saved['image']}\nRUN echo install\n")
+        engine.base_id = "sha256:changed"
+        self.assertIsNone(controls.cached_checkout(engine, self.project.relai, context))
+        engine.base_id = "sha256:one"
+        recipe.write_text("FROM other\n")
+        self.assertIsNone(controls.cached_checkout(engine, self.project.relai, context))
+        recipe.write_text(layers[0])
+        (context / "repo.bundle").write_bytes(b"bad")
+        self.assertIsNone(controls.cached_checkout(engine, self.project.relai, context))
+        self.assertEqual(module.clean(engine, self.project.relai, "calc"), 2)
+        self.assertIn(saved["image"], engine.removed_images)
+        self.assertFalse(record.exists())
 
     def test_bundle_contents_reuses_verified_bundle_by_hash_without_repo_writes(self):
         import importlib.util

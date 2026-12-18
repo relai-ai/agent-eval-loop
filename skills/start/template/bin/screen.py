@@ -10,6 +10,7 @@ Usage:
   python3 relai/bin/screen.py <repo key> case <id> --behavior TEXT --determined-by WHERE --evidence TEXT
           [--resolution stated-in-request|case-dropped] [--number N]
   python3 relai/bin/screen.py <repo key> verdict <id> keep|reserve|drop --reason TEXT [--by WHO]
+  python3 relai/bin/screen.py <repo key> design FILE
   python3 relai/bin/screen.py <repo key> show <id> | status
 
 The record is relai/records/eval/screening/<key>.json: every candidate with its commits, files, replays,
@@ -67,7 +68,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import DEFAULT_TEST_GLOBS, REPO_KEY_RE, exit_on_sigterm, fail, is_test_path, load_json, load_profile, relai_root
-from controls import Engine, Stoppable, default_jobs, find_engine
+from controls import Engine, Stoppable, default_jobs, find_engine, warn_contention
 from repo_profile import branch_tip, checkout, git, installed, source_repo
 
 DETERMINED_BY = ("request", "docs", "existing-test", "start-code", "review", "nothing")
@@ -236,28 +237,40 @@ def inventory(args, relai_dir: Path) -> int:
     return 0
 
 
-def add(args, relai_dir: Path) -> int:
-    globs = test_globs(relai_dir, args.key)
-    git_dir = source_repo(relai_dir, args.key, fetch=not args.no_fetch)
+def candidate_range(git_dir: Path, start_rev: str, fix_rev: str) -> tuple[str, str, str, str, bool]:
     try:
-        start, fix = (git("rev-parse", "--verify", f"{rev}^{{commit}}", cwd=git_dir).strip()
-                      for rev in (args.start, args.fix))
+        start, fix = (git("rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}", cwd=git_dir).strip()
+                      for rev in (start_rev, fix_rev))
         git("merge-base", "--is-ancestor", start, fix, cwd=git_dir)
     except RuntimeError as exc:
         fail(f"--start must be a commit the fix descends from ({exc})")
-    date, subject = git("log", "-1", "--format=%cI%x1f%s", fix, cwd=git_dir).rstrip("\n").split("\x1f", 1)
+    info = git("log", "-1", "--format=%P%x1f%cI%x1f%s", fix, cwd=git_dir)
+    parents, date, subject = info.rstrip("\n").split("\x1f", 2)
+    return start, fix, subject, date, len(parents.split()) > 1
+
+
+def add_range(data: dict, git_dir: Path, globs: list[str], span: tuple, cid: str | None, ref: str | None) -> dict:
+    start, fix, subject, date, merge = span
+    taken = {candidate["id"] for candidate in data["candidates"]}
+    if cid in taken:
+        fail(f"the record already has a candidate {cid!r}")
+    same = [candidate["id"] for candidate in data["candidates"] if (candidate["start"], candidate["fix"]) == (start, fix)]
+    if same:
+        fail(f"the record already has this range as {same[0]}")
+    candidate = new_candidate(start, fix, subject, date, merge,
+                              describe(git_dir, start, fix, globs), taken, cid, ref)
+    data["candidates"].append(candidate)
+    return candidate
+
+
+def add(args, relai_dir: Path) -> int:
+    globs = test_globs(relai_dir, args.key)
+    git_dir = source_repo(relai_dir, args.key, fetch=not args.no_fetch)
+    span = candidate_range(git_dir, args.start, args.fix)
     if args.id and not ID_RE.match(args.id):
         fail("--id must be a lowercase slug")
     with record(relai_dir, args.key) as data:
-        taken = {candidate["id"] for candidate in data["candidates"]}
-        if args.id in taken:
-            fail(f"the record already has a candidate {args.id!r}")
-        same = [candidate["id"] for candidate in data["candidates"] if (candidate["start"], candidate["fix"]) == (start, fix)]
-        if same:
-            fail(f"the record already has this range as {same[0]}")
-        candidate = new_candidate(start, fix, subject, date, False, describe(git_dir, start, fix, globs), taken,
-                                  args.id, args.ref)
-        data["candidates"].append(candidate)
+        candidate = add_range(data, git_dir, globs, span, args.id, args.ref)
     print(f"added {candidate['id']}: {len(candidate['tests'])} test file(s), {len(candidate['sources'])} other file(s)")
     return 0
 
@@ -557,6 +570,7 @@ def replay(args, relai_dir: Path) -> int:
     at_once = jobs if jobs and jobs > 0 else (
         default_jobs(raw_engine, {"cpus": None, "memory_mb": None}) if isinstance(raw_engine, Engine) else 1)
     several = len(candidates) > 1
+    warn_contention("replay", min(at_once, len(candidates) if several else 1 + len(attempts)), raw_engine)
     if not several:
         engine = Stoppable(raw_engine) if at_once > 1 and len(attempts) >= 1 else raw_engine
         try:
@@ -610,17 +624,63 @@ def case(args, relai_dir: Path) -> int:
     return 0
 
 
+def set_design(candidate: dict, entry: dict) -> None:
+    cid = candidate["id"]
+    required = {"instruction", "request", "behavior"}
+    optional = {"origin", "kind", "category", "criterion", "evidence", "notes"}
+    if candidate.get("task"):
+        fail(f"{cid} already has a task; edit that task directly")
+    if not isinstance(entry, dict) or not required <= entry.keys():
+        fail(f"{cid}: supply instruction, request and behavior")
+    extra = entry.keys() - required - optional - {"public", "scope"}
+    if extra:
+        fail(f"{cid}: unknown design fields {sorted(extra)}")
+    for name in (required | optional) & entry.keys():
+        if not isinstance(entry[name], str) or not entry[name].strip():
+            fail(f"{cid}: {name} must be nonempty text")
+    if entry["request"] not in ("verbatim", "symptom"):
+        fail(f"{cid}: request must be verbatim or symptom")
+    if "public" in entry and not isinstance(entry["public"], bool):
+        fail(f"{cid}: public must be true or false")
+    scope = entry.get("scope")
+    if "scope" in entry and not (isinstance(scope, list) and scope and
+                                 all(isinstance(g, str) and g.strip() for g in scope)):
+        fail(f"{cid}: scope must be a nonempty list of globs")
+    candidate["design"] = entry
+
+
+def set_verdict(candidate: dict, decision: str, reason: str, by: str) -> bool:
+    open_cases = [str(number) for number, entry in enumerate(candidate["cases"], 1)
+                  if entry["determined_by"] in UNDETERMINED and not entry["resolution"]]
+    if decision == "keep" and open_cases:
+        print(f"refused: case(s) {', '.join(open_cases)} grade behavior that nothing at the start commit "
+              "determines; resolve each case or drop the candidate (coding-evals sources.md)", file=sys.stderr)
+        return False
+    candidate["verdict"] = {"decision": decision, "reason": reason, "by": by, "at": now()}
+    candidate["state"] = STATES[decision]
+    return True
+
+
+def design(args, relai_dir: Path) -> int:
+    """Record author decisions for one or more candidates, without changing selection or approval."""
+    try:
+        designs = load_json(Path(args.file))
+    except (ValueError, OSError) as exc:
+        fail(str(exc))
+    if not isinstance(designs, dict) or not designs:
+        fail("design needs a JSON object keyed by candidate id")
+    with record(relai_dir, args.key) as data:
+        for cid, entry in designs.items():
+            set_design(find(data, cid), entry)
+    print(f"Recorded designs for {', '.join(designs)}")
+    return 0
+
+
 def verdict(args, relai_dir: Path) -> int:
     with record(relai_dir, args.key) as data:
         candidate = find(data, args.id)
-        open_cases = [str(number) for number, entry in enumerate(candidate["cases"], 1)
-                      if entry["determined_by"] in UNDETERMINED and not entry["resolution"]]
-        if args.decision == "keep" and open_cases:
-            print(f"refused: case(s) {', '.join(open_cases)} grade behavior that nothing at the start commit "
-                  "determines; resolve each case or drop the candidate (coding-evals sources.md)", file=sys.stderr)
+        if not set_verdict(candidate, args.decision, args.reason, args.by):
             return 1
-        candidate["verdict"] = {"decision": args.decision, "reason": args.reason, "by": args.by, "at": now()}
-        candidate["state"] = STATES[args.decision]
     print(f"{args.id}: {candidate['state']}")
     return 0
 
@@ -683,6 +743,7 @@ def main() -> int:
     sub.add_argument("decision", choices=DECISIONS)
     sub.add_argument("--reason", required=True)
     sub.add_argument("--by", default="builder")
+    commands.add_parser("design").add_argument("file")
     commands.add_parser("show").add_argument("id")
     commands.add_parser("status")
     args = parser.parse_args()
@@ -692,7 +753,7 @@ def main() -> int:
         fail("git is not on PATH")
     exit_on_sigterm()
     relai_dir = relai_root(args.relai_dir)
-    handlers = {"inventory": inventory, "add": add, "replay": replay, "case": case, "verdict": verdict,
+    handlers = {"inventory": inventory, "add": add, "replay": replay, "case": case, "design": design, "verdict": verdict,
                 "show": show, "status": status}
     try:
         return handlers[args.command](args, relai_dir)

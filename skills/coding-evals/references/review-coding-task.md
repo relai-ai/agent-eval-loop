@@ -5,13 +5,21 @@ frozen. You only read. A task is good when any correct fix passes it, the untouc
 nothing the agent can see gives the answer away, and it scores every coding agent the same way.
 Judge on evidence you can quote.
 
-Read: `relai/README.md` and `relai/docs/files.md`; the task directory (`task.toml`,
+Read `relai/README.md` and `relai/docs/files.md`, the task directory (`task.toml`,
 `instruction.md`, `environment/Dockerfile`, `solution/`, everything under `tests/`); the
 *Evidence* section of its README; its controls record under `relai/work/controls/` (or its latest
 oracle and nop runs), when they exist; the wiki
 pages it covers; and its source (the session, pull request or commit named in `origin`), if you can reach it.
 Skip the README's *Author notes* and any other design rationale or proposed verdicts; form your
 own conclusions from the requirements and artifacts.
+
+For tasks sharing a setup, use `check_task.py <task> --like <example>` to compare inputs.
+Where the example revision matches an independent review, cite that review for unchanged
+inputs after checking that its findings still apply. Inspect changed and unlisted inputs
+directly. Check the request, source, hidden tests, environment, patches and validation
+for each task. With the local screening repository, `--review` compares the snapshot to
+the start tree. Check the glob choices and investigate any differences. Compare by hand
+when the tree is unavailable. The comparison cannot establish fairness or approval.
 
 Check, with a verdict (pass, fail, unsure) and quoted evidence for each:
 
@@ -89,6 +97,8 @@ check 1 allows. Say for each candidate: build, build after a named change, or dr
 
 ## Report
 
+A single batch report can state common verdicts and evidence once. Identify the exact
+revisions covered, each task's specific evidence and exceptions, and its own decision.
 Report each verdict, then findings: what is wrong, the evidence, and the change that would fix it,
 marked blocking or advisory. Write the report to `relai/records/reviews/coding-task-<id>-<date>.md`
 if you can write files; otherwise return it.
