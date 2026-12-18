@@ -98,7 +98,7 @@ def bundle(git_dir: Path, start: str, dest: Path, bare: Path, shared: tuple[Hist
                 raise RuntimeError("increment does not supply the requested start")
         return
     git("init", "--quiet", "--bare", str(bare), cwd=git_dir)
-    git("fetch", "--quiet", "--no-tags", "--", str(git_dir), f"{start}:refs/heads/main", cwd=bare)
+    git("fetch", "--quiet", "--no-tags", "--no-auto-gc", "--", str(git_dir), f"{start}:refs/heads/main", cwd=bare)
     git("bundle", "create", str(dest), "refs/heads/main", cwd=bare)
 
 

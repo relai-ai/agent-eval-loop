@@ -870,8 +870,15 @@ class ScreeningTest(unittest.TestCase):
         self.profile()
         self.run_screen("inventory")
         verifier = TEMPLATE.parents[1] / "coding-evals/verifier"
-        made = self.scaffold("pr-13", "pr-12", "--verifier", str(verifier), "--jobs", "2", "--shared-history")
+        trace = self.tmp / "scaffold-trace.jsonl"
+        with unittest.mock.patch.dict(os.environ, {"GIT_TRACE2_EVENT": str(trace)}):
+            made = self.scaffold("pr-13", "pr-12", "--verifier", str(verifier), "--jobs", "2", "--shared-history")
         self.assertEqual(made.returncode, 0, made.stderr)
+        commands = {event["hierarchy"] for event in map(json.loads, trace.read_text().splitlines())
+                    if event["event"] == "cmd_name"}
+        self.assertIn("fetch", commands)
+        self.assertNotIn("fetch/maintenance", commands)
+        self.assertNotIn("fetch/gc", commands)
         tests = self.project.relai / "tests"
         first = tests / "calc--pr-12/environment"
         second = tests / "calc--pr-13/environment"

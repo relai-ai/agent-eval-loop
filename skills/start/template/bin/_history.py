@@ -108,5 +108,5 @@ def apply_increment(bare: Path, increment: Path) -> str:
     refs = git("bundle", "list-heads", str(increment), cwd=bare).splitlines()
     if len(refs) != 1 or refs[0].split()[1:] != ["refs/heads/main"]:
         raise RuntimeError("the increment must contain only refs/heads/main")
-    git("fetch", "--quiet", "--no-tags", str(increment), "refs/heads/main:refs/heads/main", cwd=bare)
+    git("fetch", "--quiet", "--no-tags", "--no-auto-gc", str(increment), "refs/heads/main:refs/heads/main", cwd=bare)
     return git("rev-parse", "refs/heads/main", cwd=bare).strip()
