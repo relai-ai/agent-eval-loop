@@ -61,8 +61,9 @@ For a shortlist, stop at selection evidence. For a build, start
   the coordinator handles shared setup. Take the next unclaimed task when free.
 - The coordinator checks the [repository profile](../start/template/docs/files.md#a-repository-profile)
   with `repo_profile.py` before replay or assembly. For preselected starts with the same
-  setup, launch their first commands together as soon as the profile is ready. Count
-  these workers against the shared limit. For large histories with a common ancestor
+  setup, launch their first commands together as soon as the profile is ready. Investigate
+  nonzero exits as they appear. Compare the failing test with the reference fix while
+  other starts proceed. Count these workers against the shared limit. For large histories with a common ancestor
   use `--shared-history` for both profiling and batch assembly. Check the project's install steps, required
   system tools and test runner defaults up front. Put setup that needs no source
   files in shared image layers. While the check runs, adapt the [shared judges and
@@ -79,9 +80,8 @@ while controls run.
 Run `check_task.py` on ready tasks, then run [validation](references/task-format.md#validation)
 alongside [independent review](references/review-coding-task.md). Compare shared inputs
 with `check_task.py --like <example>`. Group tasks in one `controls.py --record` call
-within the shared worker limit. If any first commands still need review, use
-`--preflight` to catch broken starts before grading. Inspect held
-tasks while the others run. Include `--preview` for controls needing full verifier
+within the shared worker limit. Use `--preflight` to inspect new first commands
+before grading. Include `--preview` for controls needing full verifier
 output checks. Reviewers can check shared files once and confirm task differences and
 pending results as each record appears. Record common decisions once and link the
 evidence. Take cleared tasks through [sign-off and freeze](#one-task-record-two-decisions)

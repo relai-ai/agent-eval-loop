@@ -538,6 +538,25 @@ class CodingEvalsTest(unittest.TestCase):
         result = self.verify(task, self.workspace(bundle))
         self.assertIn("Assertion failed", result["feedback"]["no-regressions"])
 
+    def test_suite_keeps_assertion_context_before_unrelated_failures_and_summary(self):
+        bundle = self.bundle()
+        task = fill_task(self.project, self.src, bundle)
+        path = task / "tests" / "params.json"
+        params = json.loads(path.read_text())
+        params["suite"]["command"] = ("printf '%05000d' 1; echo 'FAIL tests/value.test.ts'; "
+                                      "echo 'AssertionError: expected 3 to equal 4'; "
+                                      "printf '%06000d' 1; echo; echo 'AssertionError: unexpected key'; "
+                                      "printf '%04000d' 1; echo '2 tests failed'; exit 1")
+        path.write_text(json.dumps(params))
+        result = self.verify(task, self.workspace(bundle))
+        feedback = result["feedback"]["no-regressions"].split("Output excerpt:")[-1]
+        self.assertEqual(result["reward"]["no-regressions"], 0)
+        self.assertIn("tests/value.test.ts", feedback)
+        self.assertIn("expected 3 to equal 4", feedback)
+        self.assertIn("unexpected key", feedback)
+        self.assertIn("2 tests failed", feedback)
+        self.assertLess(len(feedback), 1600)
+
     def test_primary_must_score_the_workspace(self):
         task = fill_task(self.project, self.src, self.bundle())
         toml = (task / "task.toml").read_text().replace('primary = "fixes-the-bug"', 'primary = "code-review"')

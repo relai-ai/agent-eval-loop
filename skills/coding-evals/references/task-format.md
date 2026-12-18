@@ -179,12 +179,15 @@ legitimate solution passes. Before freezing, collect evidence for all three:
   that ran. Combine fixes for review and validation findings before the full run. On a stable
   task go straight to the full run. After investigating a nonzero first command, document
   any known failure or approved repair and finish the held tasks without `--preflight`.
-  Keep the original result. `controls.py` reuses unchanged passes. When review needs full scores,
+  A saved nonzero exit makes the runner check the reference first. If it also fails,
+  compare the two failures before repairing and resuming that task. Keep the original result. `controls.py` reuses unchanged passes. When review needs full scores,
   feedback and error checks, add `--preview start,reference,regression` to the run,
   using your actual control ids. Use the built-in start and reference for their full
   outputs instead of adding duplicate controls. This runs every check for those controls and validates
   their outputs with the same checker as `check_task.py --results`. Inspect the local
-  record's `preview.feedback` for the actual assertion failures before repeating checks.
+  record's `preview.feedback` (or `suite_feedback` for a regression without a preview)
+  for the intended failing assertion. Let the verifier see the full suite output.
+  Trimming it in the command can discard the assertion before the verifier saves an excerpt.
   Controls call no model. Freeze with `freeze.py --require-controls`. It refuses unless the
   controls passed on the current files. Pass `--controls` only when Harbor ran them on another
   runner.

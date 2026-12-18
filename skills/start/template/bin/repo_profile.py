@@ -311,12 +311,16 @@ def report_commands(outcome: dict) -> None:
         shown = ", ".join("timeout" if code is None else str(code) for code in codes)
         seconds = max(run["seconds"] for run in result["runs"])
         print(f"{command_id}: exit {shown} ({seconds} s)")
+        for run in result["runs"]:
+            if run["exit"] != 0 and run.get("output_tail"):
+                print(f"  {command_id} failure at {outcome['commit'][:12]}: {json.dumps(run['output_tail'])}",
+                      flush=True)
         if len(set(codes)) > 1:
             print(f"  notice: {command_id} gave different exit codes across repeats; find the unstable tests and "
                   "list them in known_failures")
         elif codes[0] not in (0, None, 126, 127):
-            print(f"  notice: {command_id} exits {codes[0]} at this commit; list tests that fail here in "
-                  "known_failures, or fix the setup")
+            print(f"  notice: {command_id} exits {codes[0]} at this commit. Investigate now and compare "
+                  "with the reference fix before grading this start.", flush=True)
     for label, lines in (("install", outcome["left_by_install"]), ("the commands", outcome["left_by_commands"])):
         if lines:
             print(f"  notice: {label} left or changed {len(lines)} path(s) in the workspace: "

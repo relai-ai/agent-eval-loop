@@ -332,6 +332,17 @@ class ScreeningTest(unittest.TestCase):
     def scaffold(self, *args: str) -> subprocess.CompletedProcess:
         return self.project.run("scaffold.py", "calc", *args)
 
+    def test_profile_shows_failure_evidence_at_the_affected_commit(self):
+        failed = {"commit": self.src["start"], "commands": {
+            "test": {"runs": [{"exit": 1, "output_tail": "AssertionError at tests/a.py:15", "seconds": 2}]},
+            "lint": {"runs": [{"exit": 0, "output_tail": "clean build", "seconds": 1}]},
+        }, "failed": [], "left_by_install": [], "left_by_commands": []}
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.repo_profile.report_commands(failed)
+        self.assertIn(self.src["start"][:12], output.getvalue())
+        self.assertIn("tests/a.py:15", output.getvalue())
+        self.assertNotIn("clean build", output.getvalue())
+
     def test_profile_checks_each_distinct_commit_once_and_keeps_the_first_image(self):
         self.profile('install_files = ["calc.py.lock"]\n[commands]\ntest = {command="git rev-parse HEAD"}')
         module = self.repo_profile

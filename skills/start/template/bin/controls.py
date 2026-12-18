@@ -14,6 +14,9 @@ run also updates the evidence section of its unfrozen scaffold README.
 check_task.py --results does and saves the feedback locally with the scores. This may include test
 output. A checked preview survives edits outside its control inputs and task.toml.
 
+When a saved first-command exited nonzero, a full run checks the reference fix first for that task.
+If the reference fails, the task gets a partial record. Inspect both results and rerun after repair.
+
 --preflight runs first-command before the verifiers. A nonzero exit holds just that task for review,
 writes a partial record and makes the batch exit nonzero. After checking the original failure, run
 without --preflight to finish. Matching passes, including the original runnable command, carry forward.
@@ -355,6 +358,13 @@ def verdict(expect: dict, scores: dict) -> tuple[bool, str]:
     return not misses, "; ".join(misses)
 
 
+def verifier_output(engine: Engine, name: str, filename: str) -> str | None:
+    path = "/logs/verifier/" + filename
+    code, raw = engine.run(name, f"if test -e {path}; then head -c 1048577 {path}; else echo '{{}}'; fi",
+                           timeout=10)
+    return raw if code == 0 and len(raw.encode()) <= 1048576 else None
+
+
 def preview_outputs(engine: Engine, name: str, task: Path, scores: dict, case: str) -> tuple[dict, list[str]]:
     """Validate the full output inside the control's lifetime, without copying container paths to the host."""
     from check_task import Report, validate_verifier_outputs
@@ -364,10 +374,8 @@ def preview_outputs(engine: Engine, name: str, task: Path, scores: dict, case: s
         root = Path(folder)
         (root / "reward.json").write_text(json.dumps(scores), encoding="utf-8")
         for filename in ("feedback.json", "errors.json"):
-            path = "/logs/verifier/" + filename
-            code, raw = engine.run(name, f"if test -e {path}; then head -c 1048577 {path}; else echo '{{}}'; fi",
-                                   timeout=10)
-            if code != 0 or len(raw.encode()) > 1048576:
+            raw = verifier_output(engine, name, filename)
+            if raw is None:
                 return {}, [f"cannot preview {filename} (read failed or larger than 1 MiB)"]
             (root / filename).write_text(raw, encoding="utf-8")
         validate_verifier_outputs(root, load_toml(task / "task.toml"), case, report)
@@ -438,13 +446,20 @@ def run_control(engine: Engine, image: str, task: Path, settings: dict, control:
                     f"{output.strip()[-400:]}", "seconds": round(time.monotonic() - began, 1)}
         ok, misses = verdict(control["expect"], scores)
         evidence = {}
-        if settings.get("preview"):
+        if settings.get("preview") or (not ok and settings.get("compare_start")):
             preview, errors = preview_outputs(engine, name, task, scores, control["id"])
             if errors:
                 ok = False
                 misses = "; ".join(filter(None, [misses, *errors]))
             else:
                 evidence["preview"] = preview
+        elif control["expect"].get("no-regressions") == 0 and scores.get("no-regressions") == 0:
+            try:
+                feedback = json.loads(verifier_output(engine, name, "feedback.json") or "{}")
+            except (RuntimeError, ValueError):
+                feedback = {}
+            if isinstance(feedback, dict) and isinstance(feedback.get("no-regressions"), str):
+                evidence["suite_feedback"] = feedback["no-regressions"]
         return {"id": control["id"], "ok": ok, "expected": control["expect"], "scores": scores,
                 "detail": misses or "as expected", "seconds": round(time.monotonic() - began, 1), **evidence}
     except RuntimeError as exc:
@@ -668,14 +683,23 @@ def build_task_image(engine: Engine, context: Path, image: str, relai_dir: Path 
 
 def run_controls(engine: Engine, jobs: list[tuple], builds: dict[str, Path], at_once: int, report,
                  relai_dir: Path | None = None) -> None:
-    """Share workers between image builds and ready controls. Retry failures alone after the batch."""
+    """Share workers between builds and controls. A report can release more work for the same image."""
     again, engine = [], Stoppable(engine)
     pool = ThreadPoolExecutor(max_workers=max(1, at_once))
     waiting = {image: [] for image in builds}
     running = {}
 
+    parallel = len(jobs) > 1
+
     def submit(job):
         running[pool.submit(run_control, engine, *job[1:])] = job
+
+    def complete(job, result):
+        nonlocal parallel
+        ready = report(job[0], result) or []
+        parallel = parallel or len(ready) > 1
+        for next_job in ready:
+            submit(next_job)
 
     try:
         building = {pool.submit(build_task_image, engine, context, image, relai_dir): image
@@ -685,7 +709,12 @@ def run_controls(engine: Engine, jobs: list[tuple], builds: dict[str, Path], at_
                 waiting[job[1]].append(job)
             else:
                 submit(job)
-        while building or running:
+        while building or running or again:
+            if not building and not running:
+                job = again.pop(0)
+                result = {**run_control(engine, *job[1:]), "reran_alone": True}
+                complete(job, result)
+                continue
             done, _ = wait(building.keys() | running.keys(), return_when=FIRST_COMPLETED)
             for future in done:
                 result = future.result()
@@ -694,18 +723,18 @@ def run_controls(engine: Engine, jobs: list[tuple], builds: dict[str, Path], at_
                         submit(job)
                 else:
                     job = running.pop(future)
-                    if result["ok"] or at_once <= 1 or len(jobs) == 1:
-                        report(job[0], result)
+                    if result["ok"] or at_once <= 1 or not parallel:
+                        complete(job, result)
                     else:
+                        if job[3].get("compare_start"):
+                            print(f"{job[2].name}: reference failed after a nonzero first command. "
+                                  "Inspect the baseline while waiting for the isolated retry.", flush=True)
                         again.append(job)
     except BaseException:
         pool.shutdown(wait=False, cancel_futures=True)
         engine.stop()
         raise
     pool.shutdown()
-    for label, image, task, settings, control in again:
-        result = {**run_control(engine, image, task, settings, control), "reran_alone": True}
-        report(label, result)
 
 
 def record_validation(task: Path, relai_dir: Path, record: dict) -> None:
@@ -853,6 +882,12 @@ def main() -> int:
                         earlier["first-command"] = proof
         state["earlier"], state["before"], state["results"] = earlier, before, {}
         pending = {}
+        first = earlier.get("first-command", {})
+        compare = not (args.only or args.preflight) and first.get("exit") and "reference" not in earlier
+        if compare:
+            print(f"{task.name}: first command exited {first['exit']}. Checking the reference before other controls.",
+                  flush=True)
+            state["after_reference"] = []
         for control in sorted(controls, key=short_probe):
             if control["id"] in earlier:
                 state["results"][control["id"]] = earlier[control["id"]]
@@ -866,7 +901,13 @@ def main() -> int:
                         shared.setdefault(pending[steps], []).append(control)
                         continue
                     pending[steps] = label
-                jobs.append((label, state["image"], task, settings, control))
+                job = (label, state["image"], task, settings, control)
+                if compare and control["id"] != "reference":
+                    state["after_reference"].append(job)
+                else:
+                    if compare:
+                        settings["compare_start"] = True
+                    jobs.append(job)
     engine = None
     failed_tasks = 0
     by_name = {state["task"].name: state for state in states}
@@ -903,7 +944,7 @@ def main() -> int:
         print(f"{task.name + ': ' if several else ''}{passed} of {len(results)} controls passed; "
               f"wrote {out}", flush=True)
 
-    def finished(label: tuple, result: dict) -> None:
+    def finished(label: tuple, result: dict) -> list | None:
         report(label, result)
         state = by_name[label[0]]
         state["results"][label[1]] = result
@@ -915,7 +956,15 @@ def main() -> int:
                 duplicate.update(ok=ok, detail=misses or "as expected")
             state["results"][other["id"]] = duplicate
             report((label[0], other["id"]), duplicate)
-        if len(state["results"]) == len(state["controls"]) and not (args.preflight and label[1] == "first-command"):
+        if label[1] == "reference" and "after_reference" in state:
+            pending = state.pop("after_reference")
+            if not result["ok"]:
+                state["held"] = True
+                print(f"{label[0]}: inspect first-command and reference in {state['out']} before grading.", flush=True)
+            elif pending:
+                return pending
+        if state.get("held") or (len(state["results"]) == len(state["controls"])
+                                and not (args.preflight and label[1] == "first-command")):
             publish(state)
 
     built = set()
@@ -928,10 +977,13 @@ def main() -> int:
         at_once = args.jobs if args.jobs and args.jobs > 0 else min(
             default_jobs(engine, state["settings"]) for state in states)
         if not warned:
-            warned = warn_contention("validation", min(at_once, len(batch)), engine, [job[3] for job in batch])
-        builds = {state["image"]: state["task"] / "environment" for state in states
-                  if any(job[2] == state["task"] for job in batch)
-                  and state["image"] not in built and (args.fresh or not engine.has_image(state["image"]))}
+            limits = [job[3] for job in batch]
+            limits.extend(job[3] for state in states for job in state.get("after_reference", []))
+            warned = warn_contention("validation", min(at_once, len(limits)), engine, limits)
+        batch.sort(key=lambda job: not job[3].get("compare_start"))
+        contexts = {job[1]: job[2] / "environment" for job in batch}
+        builds = {tag: context for tag, context in contexts.items()
+                  if tag not in built and (args.fresh or not engine.has_image(tag))}
         run_controls(engine, batch, builds, at_once, finished, None if args.fresh else relai_dir)
         built.update(builds)
 

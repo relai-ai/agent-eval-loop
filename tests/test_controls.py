@@ -337,6 +337,13 @@ class ControlsTest(unittest.TestCase):
         self.assertIn("root: bash /solution/solve.sh", engine.scripts)
         self.assertIn("coder: git apply --whitespace=nowarn /tmp/relai-controls/regression.patch", engine.scripts)
         self.assertNotIn("preview", result)
+        engine = FakeEngine([(0, "")] * 4 + [(0, '{"no-regressions": 0}'),
+                                              (0, '{"no-regressions": "AssertionError: wrong type"}')])
+        result = module.run_control(engine, "img", self.task, settings, control)
+        self.assertTrue(result["ok"])
+        self.assertNotIn("preview", result)
+        self.assertIn("AssertionError", result["suite_feedback"])
+        self.assertEqual(sum("test.sh" in cmd for cmd in engine.scripts), 1)
         scores = module.plan(self.task)[1][1]["expect"].copy()
         scores["no-regressions"] = 0
         feedback = {k: "assertion failed" if not v else "passed" for k, v in scores.items()}
@@ -623,6 +630,79 @@ class ControlsTest(unittest.TestCase):
         self.assertEqual(run("--preflight"), 1)
         self.assertEqual(calls, [(self.task.name, "first-command")])
         self.assertTrue(saved(self.task)["partial"])
+
+    def test_saved_nonzero_start_checks_reference_before_grading_and_resumes_only_after_repair(self):
+        self.standard()
+        module = self.controls
+        other = self.task.parent / "healthy"
+        shutil.copytree(self.task, other)
+        engine = unittest.mock.Mock(cli="fake")
+        module.find_engine = lambda requested: engine
+        calls = []
+        broken = True
+
+        def proof(root, task, control, settings):
+            return {"id": "first-command", "ok": True, "exit": int(task.name == self.task.name), "ran_at": "earlier",
+                    "detail": "profile", "from_profile": True, "reused": True, "seconds": 2}
+
+        def run_control(engine, image, task, settings, control):
+            cid = control["id"]
+            calls.append((task.name, cid))
+            failed = broken and task.name == self.task.name and cid == "reference"
+            return {"id": cid, "ok": not failed, "detail": "failed" if failed else "pass", "seconds": 1}
+
+        module.profile_proof = proof
+        module.run_control = run_control
+
+        def run():
+            argv = ["controls.py", str(self.task), str(other), "--relai-dir", str(self.project.relai), "--jobs", "3"]
+            with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+                return module.main()
+
+        def record(task):
+            return json.loads(module.controls_record(self.project.relai, module.test_key(task, self.project.relai)).read_text())
+
+        self.assertEqual(run(), 1)
+        self.assertEqual([cid for name, cid in calls if name == self.task.name], ["reference", "reference"])
+        self.assertTrue(record(other)["ok"])
+        held = record(self.task)
+        self.assertTrue(held["partial"])
+        self.assertFalse(held["ok"])
+        self.assertEqual({c["id"] for c in held["controls"]}, {"reference", "first-command"})
+        broken = False
+        calls.clear()
+        self.assertEqual(run(), 0)
+        self.assertEqual(calls[0], (self.task.name, "reference"))
+        self.assertCountEqual(calls, [(self.task.name, c["id"]) for c in module.plan(self.task)[1]
+                                      if c["id"] != "first-command"])
+        self.assertTrue(record(self.task)["ok"])
+        self.assertFalse(record(self.task)["partial"])
+        self.assertEqual(next(c["exit"] for c in record(self.task)["controls"] if c["id"] == "first-command"), 1)
+        calls.clear()
+        self.assertEqual(run(), 0)
+        self.assertFalse(calls)
+
+    def test_reference_passing_on_isolated_retry_releases_remaining_checks(self):
+        cases = []
+        module = self.controls
+
+        def control(engine, image, task, settings, case):
+            cases.append(case["id"])
+            return {"ok": case["id"] != "reference" or cases.count("reference") == 2}
+
+        def job(cid):
+            return (cid, "img", self.task, {}, {"id": cid})
+
+        def report(label, result):
+            if label == "reference":
+                self.assertTrue(result["reran_alone"])
+                return [job("start"), job("alternate")]
+
+        with unittest.mock.patch.object(module, "run_control", control):
+            module.run_controls(unittest.mock.Mock(), [job("reference"), job("healthy")], {}, 2, report)
+        self.assertCountEqual(cases[:2], ["reference", "healthy"])
+        self.assertEqual(cases[2], "reference")
+        self.assertCountEqual(cases[3:], ["start", "alternate"])
 
     def test_several_tasks_run_in_one_pool_and_each_gets_its_record(self):
         self.standard()

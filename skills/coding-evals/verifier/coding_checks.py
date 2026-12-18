@@ -98,6 +98,30 @@ def tail(text: str, limit: int = OUTPUT_TAIL) -> str:
     return text if len(text) <= limit else "..." + text[-limit:]
 
 
+def suite_excerpt(output: str) -> str:
+    """Keep assertion context even when the runner ends with a long summary."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", output).strip()
+    if len(text) <= OUTPUT_TAIL:
+        return text
+    markers = re.finditer(r"\b(?:AssertionError|ERR_ASSERTION|Assertion failed|AssertionErrorImpl)\b"
+                          r"|^E +assert\b|\bpanicked at\b|\bError: expect\(", text, re.MULTILINE)
+    first = next(markers, None)
+    context = 160
+    if not first or first.start() >= len(text) - OUTPUT_TAIL + context:
+        return tail(text)
+    start = max(0, first.start() - context)
+    summary = text[-400:]
+    separator = "\n...\n"
+    available = OUTPUT_TAIL - len(summary)
+    offsets = [start]
+    for marker in markers:
+        offset = marker.start() - context
+        if start + available // 2 <= offset <= len(text) - len(summary) - available // 2:
+            offsets = [start, offset]
+    size = available // len(offsets) - len(separator)
+    return separator.join([text[i:i + size] for i in offsets] + [summary])
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -527,7 +551,8 @@ class Task:
         elif code == 0:
             self.score(eid, 1.0, f"{what}: `{command}` passed.")
         else:
-            self.score(eid, 0.0, f"{what}: `{command}` failed (exit {code}). Output tail:\n{tail(output)}\n"
+            message = f"Output excerpt:\n{suite_excerpt(output)}" if key == "suite" else f"Output tail:\n{tail(output)}"
+            self.score(eid, 0.0, f"{what}: `{command}` failed (exit {code}). {message}\n"
                        "Full marks: the command passes.")
 
     def hidden_tests(self, evaluator_id: str) -> None:
