@@ -13,7 +13,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from helpers import GOOD_TASK_TOML, HARBOR_TEST_VERSION, TEMPLATE, Repo, container_engine, harbor_job, harbor_trial, trajectory
+from helpers import ATIF_V2, GOOD_TASK_TOML, HARBOR_TEST_VERSION, TEMPLATE, Repo, container_engine, harbor_job, harbor_trial, trajectory
 
 
 class Base(unittest.TestCase):
@@ -255,6 +255,31 @@ class CheckTrajectoryTest(Base):
         path = self.repo.root / "t.json"
         path.write_text(json.dumps(doc))
         return self.repo.run("check_trajectory.py", str(path), "--no-harbor", *args)
+
+    def test_v2_root_turns_and_snapshot_history(self):
+        path = self.repo.write("snapshot.jsonl", ATIF_V2.read_text())
+        args = ["check_trajectory.py", str(path), "--no-harbor", "--turns", "1", "--previous", str(ATIF_V2)]
+        result = self.repo.run(*args, "--json")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(json.loads(result.stdout)["warnings"])
+        path.write_text(ATIF_V2.read_text().replace("Shipped", "Cancelled"))
+        self.assertIn("not an exact prefix", self.repo.run(*args).stdout)
+
+    def test_v2_rejects_event_stream_and_incomplete_records(self):
+        for text in (ATIF_V2.read_text().replace("trajectories", "events"),
+                     ATIF_V2.read_text().replace('"step_count":2', '"step_count":3')):
+            path = self.repo.write("invalid.jsonl", text)
+            result = self.repo.run("check_trajectory.py", str(path), "--no-harbor")
+            self.assertEqual(result.returncode, 1, result.stdout)
+
+    @unittest.skipUnless(shutil.which("uv"), "needs uv")
+    def test_harbor_v2_validator(self):
+        self.repo.write("relai/relai.toml", f'[harbor]\nversion = "{HARBOR_TEST_VERSION}"\n')
+        result = self.repo.run("check_trajectory.py", str(ATIF_V2))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        path = self.repo.write("bad.jsonl", ATIF_V2.read_text().replace('"arguments":{}', '"arguments":42'))
+        result = self.repo.run("check_trajectory.py", str(path))
+        self.assertIn("Harbor's ATIF validator rejected it", result.stdout)
 
     def test_an_unreadable_previous_snapshot_is_a_usage_error(self):
         doc = trajectory([{"source": "user", "message": "a"}, {"source": "agent", "message": "b"}])

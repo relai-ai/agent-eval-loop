@@ -11,6 +11,14 @@ the new release when available. Assess which execution or grading behavior chang
 comparisons remain supported. Justify baseline reuse or remeasure when relevant comparability
 cannot be established; a release identity alone is not a verdict.
 
+## Trial trajectories
+
+The summary and example judge read `agent/trajectory.json` (ATIF v1) when present, then
+`agent/trajectory.atif.jsonl` (consolidated ATIF v2) if v1 is absent. The v2 reader expects
+one root trajectory. `check_trajectory.py --turns` counts only its user steps. The judge sees
+child trajectories separately. Use the consolidated file for these tools. The event stream
+`trajectory.atif-e.jsonl` contains updates that can repeat parts of a step.
+
 ## Running a test
 
 From the repository root:

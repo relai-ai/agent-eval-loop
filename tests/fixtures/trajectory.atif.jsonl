@@ -1,0 +1,6 @@
+{"type":"meta","meta":{"schema_version":"ATIF-v2.0","document_type":"trajectories"}}
+{"type":"trajectory","trajectory_id":"main","trajectory":{"agent":{"name":"demo","model":{"name":"example"}},"step_count":2}}
+{"type":"step","trajectory_id":"main","step":{"step_id":1,"source":"user","content":[{"type":"text","text":"Check my order"}]}}
+{"type":"step","trajectory_id":"main","step":{"step_id":2,"source":"agent","content":[{"type":"action","action_id":"call"}],"actions":[{"action_id":"call","name":"get_order_details","arguments":{},"output":[{"type":"text","text":"Shipped"}]}]}}
+{"type":"trajectory","trajectory_id":"child","trajectory":{"parent_trajectory_id":"main","parent_step_id":2,"agent":{"name":"helper"}}}
+{"type":"step","trajectory_id":"child","step":{"step_id":1,"source":"user","content":[{"type":"text","text":"Check tracking"}]}}

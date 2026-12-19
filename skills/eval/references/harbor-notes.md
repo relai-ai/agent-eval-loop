@@ -118,8 +118,12 @@ and update this file.
   registers it with the installed agent as a user-level skill, outside the workspace. A run
   with `--skill` fails at once for an agent whose capabilities do not list skills. Confirm from a
   pilot trial that the agent loaded the skill.
-- **ATIF**: Harbor validates `ATIF-v1.0` to `v1.8`
-  (`python -m harbor.utils.trajectory_validator <file>`); `check_trajectory.py` runs it.
+- **ATIF output depends on the agent.** Checked in Harbor 0.30.0. Harbor can write native v2
+  alongside v1. With `--atif-version 2` alone, Harbor removes v1 after verification when native
+  v2 succeeds. The reference launcher and in-container checks still use v1. For a v1 agent,
+  `--atif-version 2 --atif-allow-major-conversion` keeps the original and requests a converted
+  copy. Give the v1 recorder a nonempty `trajectory_id` or `session_id` for the run. Without
+  either, v1 can pass validation while conversion fails. Check which files Harbor wrote. See [trial trajectories](../../start/template/docs/harbor.md#trial-trajectories).
 - **Task MCP servers reach an agent only through its integration.** Observed in 0.26.0 (Harbor's
   documentation and a run of the plugin's example task): `[[environment.mcp_servers]]` is passed
   to each installed agent whose capabilities list MCP servers (check the agent's capabilities in

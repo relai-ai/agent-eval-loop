@@ -29,6 +29,7 @@ import shlex
 from pathlib import Path
 
 from harbor.agents.base import BaseAgent
+from harbor.agents.capabilities import AgentCapabilities
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
@@ -39,6 +40,8 @@ SETTINGS = {"RELAI_TRAJECTORY_PATH", "RELAI_TURN_TIMEOUT", "RELAI_HIDE_ENV", "RE
 
 
 class EvalsAgent(BaseAgent):
+    capabilities = AgentCapabilities(atif=True)
+
     @staticmethod
     def name() -> str:
         return "relai-reference"
