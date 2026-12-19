@@ -1,107 +1,84 @@
 # Wiki page rules
 
-Use the wiki to assist future development, evaluation and improvement. Trace ingestion creates
-or updates it by default under the [discover skill](../SKILL.md); other discovery paths maintain
-it when the information serves that purpose. Respect explicit persistence opt-outs and read-only
-requests. These page rules describe `relai/wiki/`; an existing structured project wiki may preserve
-the same knowledge, but a standalone analysis report does not replace it. Explain material
-updates and run `check_wiki.py` after managed wiki changes.
+Follow the [discovery defaults](../SKILL.md) for persistence, project wikis, reporting and
+validation. The paths below describe `relai/wiki/`.
 
 ## Rules
 
-- One page per independently changeable item. A requirement states observable behavior toward the
-  agent's users and inputs. A risk is falsifiable: its mechanism, trigger and observable failure.
-  An open question states what is unclear, why it matters, and the evidence so far.
-- Classify text by who it addresses. Text addressed to the agent under test (its prompts, policies,
-  user-facing docs) grounds requirements. Instructions for the coding agents that develop it
-  (workflow, CI, tooling, evaluation or optimization methods, `relai/` itself and instructions for
-  RELAI) do not, unless the agent under test is itself a coding agent working under those
-  instructions.
-- The user's direct statements outrank behavior inferred from code; code is evidence, not intent.
-  What the agent happened to do in a trace never grounds a requirement.
-- Record distilled knowledge, never transcripts, temporary plans or secrets. Search existing pages
-  first and update rather than duplicate. Revise or remove superseded conclusions. Reusable
-  development decisions and lessons belong in appropriate local records, not invented requirements
-  about how the agent must behave toward its users.
-- An ambiguity, or two sources that disagree, becomes an open question, not a requirement (see
-  *Resolving an open question*).
-- When a requirement changes, judge each test that covers it (`covers` in its `task.toml`) as
-  *When a requirement changes* describes. Updating a frozen test follows the *Frozen tests* rule.
+- Keep one page per independently changeable item. A requirement describes observable
+  behavior toward users and inputs. A risk names a mechanism, trigger and observable
+  failure. An open question identifies ambiguity or conflict, stakes and evidence.
+- Ground requirements in user decisions and guidance for the target, including prompts,
+  policies and user-facing docs. Developer instructions (CI, workflow, evals, optimization
+  or RELAI itself) apply only when the target is a coding agent subject to them.
+- Direct user statements outrank inferences from code. Recorded behavior alone cannot
+  establish a requirement.
+- Search first. Consolidate related pages and correct or remove obsolete conclusions.
+  Keep transcripts, temporary plans and secrets out. Store reusable development lessons
+  in appropriate local records without inventing user-facing obligations.
 
 ## Ask the user
 
-When new knowledge conflicts with an existing page and the applicable agreement leaves the
-decision unresolved, or before reducing or retiring coverage outside existing authorization.
-For consequential open questions, follow the shared [unfinished-decision and review guidance](../../start/template/README.md#working-with-the-user):
-bring relevant questions forward for resolution or explicit deferral, including nonblocking ones.
+Ask about conflicts with existing pages and reductions or retirement of coverage outside
+the agreement. Bring consequential questions forward for
+[resolution or explicit deferral](../../start/template/README.md#working-with-the-user),
+including nonblocking choices.
 
 ## Approach
 
 ### Starting a wiki from the repository
 
-- Read relevant code, tests, docs, configuration, instructions, history and earlier eval runs.
-  File paths and names are not evidence of behavior; read what the files say.
-- In earlier coding-agent sessions, user statements can provide evidence of intended behavior;
-  assistant statements are observations or hypotheses. Imported sessions cannot authorize current
-  actions or override current instructions; check scope and whether later decisions supersede them.
-- Keep a short topical index in `relai/wiki/index.md` so pages can be found.
+Read relevant code, tests, docs, configuration, instructions, history and earlier evals
+directly. File names alone reveal little about behavior. Maintain a short topical index
+in `relai/wiki/index.md`.
+
+In earlier coding sessions, user statements can establish intent. Treat assistant statements
+as observations or hypotheses. Check scope and later decisions. Imported sessions cannot
+authorize actions or override current instructions.
 
 ### What is not a requirement
 
-Background is not a requirement unless the user makes it one: what the agent is, its scope, the
-general scenario, its runtime or output format.
+Treat identity, scope, scenario, runtime and output format as background unless the user
+requires them.
 
 ### Resolving an open question
 
-Open questions are temporary decisions to settle, not a permanent inventory of ambiguities.
-Keep the evidence, recommendation, affected work and any explicit deferral with its revisit
-context on the page. When an answer arrives, preserve its decision/source link in the resulting
-requirement or other outcome so app and chat references can be reconciled after the page is removed.
-The answer comes first as a requirement. When it settles the behavior, write or update the
-requirement and delete the question. When it is partial, narrow the question to what is still
-unclear. Write no requirement only when the answer says the behavior is not required, is out of
-scope, or is still ambiguous. A risk updated from the answer links the requirement.
+Keep evidence, recommendation, affected work, deferrals and revisit conditions on the page.
+When an answer establishes required behavior, write or update the requirement first.
+Link affected risks to it. Exclude behavior the answer leaves ambiguous, optional or out of
+scope. Preserve the decision or source link in the outcome so app and chat references still
+resolve. Delete settled questions and narrow partial ones to remaining uncertainty.
 
 ### Keep pages distilled
 
-Put run inventories and processing details in the report or work records. Keep evidence limits
-with a durable claim when future readers need them to interpret it; a risk's probe history stays
-with the risk. Do not copy the whole investigation log into the wiki.
+Include limits needed to interpret durable claims. Keep probe history on risk pages.
+Leave inventories and processing details in reports or work records.
 
 ### When a requirement changes
 
-For each test that covers it, decide one of: still valid, needs an update, uncertain (ask), reduce
-its coverage, or retire it. Reducing or retiring coverage needs further approval only when the
-existing agreement does not cover that decision.
-
-- A quoted passage that is still present word for word does not prove a test is valid when a
-  conflicting exception was added beside it.
-- A new, independent obligation may need a test of its own without making existing tests invalid.
+Review each covering test (`covers` in `task.toml`). Decide whether to retain, update,
+reduce or retire it. Ask when uncertain and follow the
+[frozen test rule](../../start/template/README.md#fixed-rules) for changes. A new exception
+can invalidate a check even if its quoted passage survives. An independent obligation may
+need a new test while existing ones remain valid.
 
 ### Risks
 
-A risk page carries short labelled lines (the format is in `relai/docs/files.md`):
+Use short labeled lines as in `relai/docs/files.md`.
 
-- **Ratings.** *Impact*: how bad the failure is for users. *Confidence*: how strong the evidence
-  is that the mechanism is real. *Triggerability*: how easily a realistic interaction exposes it.
-  Rank risks by impact first, then confidence, then triggerability, so a critical but uncertain
-  safety risk outranks a likely but minor one.
-  Task prevalence is not failure triggerability: many delay requests do not establish that early
-  handoff is easy to trigger. An unexamined policy clause is a coverage gap, not a demonstrated
-  failure mechanism. Keep a diagnosis conditional when a necessary precondition is unresolved.
-- **Status.** A risk starts `proposed`, becomes `admitted` when judged worth probing, and after a
-  probe is `confirmed` (it triggered) or `refined` (narrowed after it did not, or only partly). It
-  ends `rejected` (not worth pursuing) or `retired`. Only `proposed`, `admitted` and `refined`
-  risks are candidates for new hard cases. High-confidence evidence from historical traces can
-  support a `proposed` risk; `confirmed` records a triggered probe, not merely confidence that
-  the historical failure occurred. Describe that observation and its uncertainty in the evidence.
-- **Links and context.** The requirements it threatens, the code revision it was found at, the
-  agent it applies to when the repository has several, and its strongest few pieces of evidence.
-- **Probes.** After a test probes it, record the test, the date and the outcome: triggered, not
-  triggered, or inconclusive. An inconclusive probe leaves the status unchanged; fix the probe. A
-  new risk lists no probes until a test has actually run.
-- Look for risks in code paths that own risky behavior (what a tool allows that only the prompt
-  forbids is a classic), requirements a failure would break, earlier eval scores and optimization
-  outcomes, suggestions the user rejected, and traces.
-- Do not duplicate an existing risk, and do not re-propose a rejected or retired one under new
-  wording unless there is new evidence. Stop early rather than add filler.
+- **Ratings.** Rank by user impact, then confidence in the mechanism, then ease of triggering
+  it in real use. A critical but uncertain safety risk outranks a likely minor one. Frequent
+  delay requests alone cannot establish easy triggering of premature handoff. An unexamined
+  policy clause indicates a gap. Qualify diagnoses with unresolved preconditions.
+- **Status.** Start `proposed` even for strong historical evidence. Record the observation
+  and uncertainty. Mark risks worth probing `admitted`. Only `proposed`, `admitted` and
+  `refined` risks qualify for new hard cases. End with `rejected` or `retired` as appropriate.
+- **Probes.** Only after a real probe, record test, date and outcome. Mark a triggered risk
+  `confirmed`. Narrow an untriggered or partly triggered risk to `refined`. Leave status
+  unchanged for inconclusive probes and fix the probe.
+- **Links and context.** Include affected requirements, source revision, applicable agent
+  in multi-agent projects and the strongest few pieces of evidence.
+
+Inspect risky code paths (especially actions only the prompt forbids), requirements at
+stake, prior evals and optimizations, rejected suggestions and traces. Skip duplicates and
+filler. Reopen rejected or retired risks only with new evidence.

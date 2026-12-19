@@ -1,67 +1,52 @@
 # Shared and repaired evaluators
 
-Goal: a criterion applied consistently to every test it fits, able to fail, with feedback that
-says what full marks need.
-
 ## Done when
 
-- `relai/evaluators/<id>/` holds the evaluator (code, or a judge rubric) and a `README.md` stating
-  the criterion and its requirement source, its method, concrete scoring criteria (what earns full
-  marks, partial credit and zero, declared as `levels` when discrete, and as `criteria` when one
-  judge scores several on their own), and which tests it applies to and why, or that it applies to none.
-- Each test it applies to declares it and carries it under its own `tests/` (a separate verifier
-  sees only `tests/`).
-- `check_task.py` passes, plus `--verifier` for Harbor or synthetic grading checks for native tests, and with API judges `relai/bin/judge.py --self-test`
-  shows the judge can fail (or a synthetic violating example does so for a pure prohibition).
-- Every frozen test you changed went through the *Frozen tests* rule (review: [review-test](review-test.md)).
+- Store code or a judge rubric in `relai/evaluators/<id>/`. Its `README.md` states the
+  requirement source, criterion, method and scoring (full, partial and zero). Declare discrete
+  `levels` and separately scored `criteria` when applicable. Document applicability and why,
+  even if no test qualifies.
+- Each applicable test declares the evaluator and carries a copy under `tests/`.
+- Run [task and grading checks](../SKILL.md#done-when-build) with `check_task.py`, including
+  `--verifier` for Harbor or synthetic grading for native runners. Show each API judge can
+  fail. Apply the [frozen test rule](../../start/template/README.md#fixed-rules)
+  and fresh [test review](review-test.md) to every affected frozen test.
 
 ## Rules
 
-- The method decides the type: exact criteria are code, semantic ones are judges. [test-design](test-design.md)'s
-  "Choosing code or a judge" explains how to tell them apart.
-- Adding an evaluator to a frozen test changes what its score measures. `summarize.py --baseline`
-  still describes numeric differences and raises a notice; those numbers alone cannot establish
-  improvement. Rescore recoverable evidence or establish a fresh comparable baseline.
-- An evaluator error is not a score. Fix its cause, then rescore the recorded runs into a new
-  directory instead of rerunning the agent, keeping the originals intact (Harbor:
-  `harbor trial regrade` with `-o`, see [harbor-notes](harbor-notes.md); it cannot see unexported
-  state). `relai/bin/judge.py <run>` retries judge errors. After a rubric change, establish a
-  comparable baseline: `judge.py` lists the stored results judged with another rubric and keeps
-  them, and `--force` on a copy of the run judges every result with the current rubric, so
-  versions do not mix.
-- Score missing deliverables and pure prohibitions as [test-design](test-design.md#rules) says
-  (*Missing deliverables and prohibitions*). A check must measure its stated outcome rather than
-  activity alone.
+- Follow [test design](test-design.md#rules) for missing deliverables and prohibitions.
+  Measure outcomes beyond activity.
+- Adding an evaluator changes what a frozen score measures. `summarize.py --baseline` flags
+  this but still shows differences. Rescore recoverable evidence or measure a fresh comparable
+  baseline before claiming improvement.
+- Treat evaluator errors as unscored. Fix the cause, preserve originals and rescore recordings
+  in a new directory without rerunning the agent. [Harbor regrading](harbor-notes.md) uses
+  `harbor trial regrade` with `-o` and cannot recover unexported state.
+- `relai/bin/judge.py <run>` retries judge errors and lists but retains earlier rubric results.
+  After a rubric change, use `--force` on a copy to rejudge all results consistently and
+  establish a comparable baseline.
 
 ## Ask the user
 
-- When consequential ambiguity remains after checking overlapping criteria and their sources,
-  following [test-design](test-design.md#checking-compatible-criteria).
-- Before reducing a frozen test's coverage by removing or loosening an evaluator, when existing
-  authorization does not cover that decision.
+[Resolve consequential ambiguity](test-design.md#checking-compatible-criteria) after checking
+overlapping criteria and sources. Get any missing authorization before removing or loosening
+an evaluator in ways that reduce frozen coverage.
 
 ## Approach
 
 ### Check existing coverage first
 
-Before writing a shared evaluator, decide whether an existing one already covers the criterion:
-fully (reuse it), partly (extend it, or add a narrower one), or not at all (write it).
-Check overlapping criteria using [test-design](test-design.md#checking-compatible-criteria).
+Reuse full matches. Extend partial matches or add narrower checks. For uncovered criteria
+[choose code or a judge](test-design.md#choosing-code-or-a-judge).
 
 ### Write it for every test it applies to
 
-A shared evaluator cannot know each test's scenario in advance, so it reads it from the
-trajectory.
-
-- A shared judge's rubric reads the task inputs and relevant context to learn what the scenario
-  requires, then judges the agent's outputs and actions against that. Check that they are correct,
-  consistent with information available to the agent, and free of unsupported claims, with clarity
-  and completeness where required. Follow the shared
-  [feedback contract](../../start/template/docs/files.md#feedback).
-- Derive applicability from the [requirement sources](test-design.md#choosing-what-to-evaluate-from-a-run-and-feedback),
-  including when asking, declining or taking no action satisfies them.
+Read the scenario from the trajectory. Use [requirement sources](test-design.md#choosing-what-to-evaluate-from-a-run-and-feedback)
+to decide when asking, declining or inaction satisfies it. A judge uses task inputs and
+context to check correctness, consistency with available information, unsupported claims and,
+when required, clarity and completeness. Follow the [feedback contract](../../start/template/docs/files.md#feedback).
 
 ### Repairing it
 
-A repair keeps the evaluator's id. Change its type only when the criterion was misclassified: a
-semantic criterion a code check was standing in for becomes a judge.
+Preserve the evaluator ID. Change type only to correct a misclassification, such as using
+a judge to replace a code check for meaning.
