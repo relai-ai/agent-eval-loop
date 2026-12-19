@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -14,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import EXAMPLES, PLUGIN, TEMPLATE, Repo, harbor_job, trajectory
+from helpers import EXAMPLES, PLUGIN, TEMPLATE, Repo, harbor_job, trajectory, load_script
 
 SKILL = PLUGIN / "skills" / "coding-evals"
 VERIFIER = SKILL / "verifier"
@@ -253,18 +252,8 @@ class CodingEvalsTest(unittest.TestCase):
             self.assertIn("never exempts", ran.stdout, ignored)
 
     def test_check_task_matches_paths_as_the_verifier_does(self):
-        import importlib.util
-        def load(name: str, path: Path):
-            spec = importlib.util.spec_from_file_location(name, path)
-            module = importlib.util.module_from_spec(spec)
-            sys.path.insert(0, str(path.parent))
-            try:
-                spec.loader.exec_module(module)
-            finally:
-                sys.path.remove(str(path.parent))
-            return module
-        checker = load("relai_check_task", TEMPLATE / "bin" / "check_task.py")
-        verifier = load("relai_coding_checks", VERIFIER / "coding_checks.py")
+        checker = load_script(TEMPLATE / "bin" / "check_task.py")
+        verifier = load_script(VERIFIER / "coding_checks.py")
         patterns = ["tests/**", "**/conftest.py", "**/*.bin", "a?c/*.go", "script/build", "**", "src/**/x_test.go"]
         paths = ["tests/a.py", "tests/b/c.bin", "conftest.py", "pkg/conftest.py", "abc/x.go", "abc/d/x.go",
                  "script/build", "src/x_test.go", "src/p/q/x_test.go", "a.bin"]
@@ -1223,11 +1212,7 @@ class SummarizeWithoutTrajectoryTest(unittest.TestCase):
 
 class JudgeInputsTest(unittest.TestCase):
     def test_inputs_are_read_from_the_trial_and_missing_ones_are_errors(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("judge", EXAMPLES / "judge.py")
-        judge = importlib.util.module_from_spec(spec)
-        sys.path.insert(0, str(TEMPLATE / "bin"))
-        spec.loader.exec_module(judge)
+        judge = load_script(EXAMPLES / "judge.py")
         project = Repo()
         try:
             task = project.task()

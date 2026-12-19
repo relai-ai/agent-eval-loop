@@ -3,7 +3,6 @@ Run: python3 -m unittest discover -s tests"""
 
 from __future__ import annotations
 
-import importlib.util
 import contextlib
 import hashlib
 import io
@@ -18,15 +17,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from helpers import ATIF_V2, EXAMPLES, TEMPLATE, Repo, harbor_trial, trajectory
+from helpers import ATIF_V2, EXAMPLES, Repo, harbor_trial, trajectory, load_script
 
 
 def load(name: str):
-    spec = importlib.util.spec_from_file_location(f"example_{name}", EXAMPLES / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(TEMPLATE / "bin"))
-    spec.loader.exec_module(module)
-    return module
+    return load_script(EXAMPLES / f"{name}.py")
 
 
 ADAPTER = """\
@@ -977,7 +972,6 @@ class TriageTest(unittest.TestCase):
         self.assertEqual(len((d / "verdicts.jsonl").read_text().splitlines()), 1)
 
     def test_triage_run_resume_and_lanes(self):
-        import subprocess, sys
         self.repo.write("relai/relai.toml", '[triage]\nprovider = "openrouter"\nmodel = "cheap"\n')
         self.repo.write("relai/wiki/risks/early-transfer.md", "# Transfers too early\nObservable failure: transfer.\n")
         self.repo.task("orders")

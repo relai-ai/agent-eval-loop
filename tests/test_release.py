@@ -1,7 +1,6 @@
 """Release snapshots and atomic publication in disposable repos; GitHub CLI is stubbed."""
 
 from contextlib import redirect_stdout
-import importlib.util
 import io
 import json
 import os
@@ -15,11 +14,9 @@ import textwrap
 import tomllib
 import unittest
 
-from helpers import PLUGIN
+from helpers import PLUGIN, load_script
 
-spec = importlib.util.spec_from_file_location("relai_release", PLUGIN / "scripts/release.py")
-release = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(release)
+release = load_script(PLUGIN / "scripts/release.py")
 
 
 class ReleaseTest(unittest.TestCase):

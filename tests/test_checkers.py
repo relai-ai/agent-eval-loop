@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -13,7 +12,10 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from helpers import ATIF_V2, GOOD_TASK_TOML, HARBOR_TEST_VERSION, TEMPLATE, Repo, container_engine, harbor_job, harbor_trial, trajectory
+from helpers import (
+    ATIF_V2, GOOD_TASK_TOML, HARBOR_TEST_VERSION, TEMPLATE, Repo, container_engine, harbor_job,
+    harbor_trial, load_script, trajectory,
+)
 
 
 class Base(unittest.TestCase):
@@ -169,9 +171,7 @@ class VerifierResultsTest(Base):
         self.assertTrue(json.loads(ran.stdout)["ok"])
 
     def test_results_mode_does_not_execute_or_load_infrastructure(self):
-        spec = importlib.util.spec_from_file_location("offline_check_task", self.repo.relai / "bin" / "check_task.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_script(self.repo.relai / "bin" / "check_task.py")
         self.repo.write("relai/relai.toml", "invalid project infrastructure configuration")
         (self.task / "environment" / "Dockerfile").unlink()
         output = io.StringIO()
@@ -578,7 +578,7 @@ class FreezeTest(Base):
 
     def test_same_directory_name_in_two_places_stays_distinct(self):
         for bench in ("refunds", "exchanges"):
-            self.repo.task(f"template", toml=None)
+            self.repo.task("template", toml=None)
             src = self.repo.root / "relai/tests/template"
             dst = self.repo.root / f"relai/benchmarks/{bench}/template"
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -738,12 +738,7 @@ class CloudBuildTest(Base):
     PUBLIC = {"python:3.12-slim", "ghcr.io/astral-sh/uv:0.8.14"}
 
     def load(self):
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location("check_task", self.repo.relai / "bin" / "check_task.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
+        return load_script(self.repo.relai / "bin" / "check_task.py")
 
     def checker(self, public=PUBLIC):
         module, self.asked = self.load(), []
@@ -1090,15 +1085,6 @@ class CheckCandidateTest(unittest.TestCase):
         out = subprocess.run([sys.executable, str(TEMPLATE / "bin" / "check_candidate.py"), "c4"],
                              capture_output=True, text=True, cwd=self.repo.root)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-
-
-class TemplateContentsTest(unittest.TestCase):
-    def test_template_ships_only_the_shared_checkers(self):
-        from helpers import TEMPLATE
-        shipped = sorted(p.name for p in (TEMPLATE / "bin").iterdir() if p.name != "__pycache__")
-        self.assertEqual(shipped, ["_common.py", "_history.py", "apply_setup.py", "benchmark.py", "check_candidate.py",
-                                   "check_task.py", "check_trajectory.py", "check_wiki.py", "controls.py", "freeze.py",
-                                   "repo_profile.py", "run_queue.py", "scaffold.py", "screen.py", "summarize.py"])
 
 
 class SplitTest(unittest.TestCase):

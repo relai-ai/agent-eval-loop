@@ -1,41 +1,18 @@
 # The agent-neutral task format
 
-Write each task from the contract in `relai/docs/files.md` (*An agent-neutral coding task*). The
-plugin ships only the [verifier](../verifier/): `coding_checks.py` and `test.sh`, copied into each
-task's `tests/`, used as they are unless adapted under [checks](checks.md) (*Adapting the
-verifier*).
-Record each verifier copy's source and adaptations using the
-[project-copy policy](../../start/template/docs/upgrades.md); updating the plugin does not
-update an existing task, and frozen copies follow controlled repair.
-
-```
-relai/tests/<id>/
-├── task.toml            # [agent].timeout_sec, [verifier].timeout_sec, [metadata.relai] with agent_neutral = true and [metadata.relai.coding]
-├── instruction.md       # the developer's request (redacted)
-├── README.md            # "Evidence" (source, request origin, behavior, evaluators, known failures, contamination, network, agent instruction files at the start, validation and health) and "Author notes" (design reasoning, validity risks)
-├── environment/
-│   ├── Dockerfile       # authorized base image, toolchain, the repository at the start commit, the leak guard
-│   ├── repo.bundle      # the start history or its shared base
-│   └── start.bundle     # only when the start advances the base
-├── solution/solve.sh    # applies the reference fix; Harbor's oracle agent runs it
-└── tests/               # reaches the container only after the agent is done
-    ├── test.sh, coding_checks.py   # the plugin's verifier (or a recorded, tested adaptation)
-    ├── verify.py        # one call per code evaluator (the library's docstring shows one)
-    ├── params.json      # commands, globs, the start commit and the protected manifest
-    ├── protected/       # the start commit's protected files
-    ├── hidden/          # hidden test files
-    └── judges/          # copies of the shared judge evaluators' rubrics
-```
+Use your project’s `relai/docs/files.md` for the task layout and fields. If absent, use the
+[bundled contract](../../start/template/docs/files.md#an-agent-neutral-coding-task).
+Copy [the verifier](../verifier/) into each task's
+`tests/` and record its [source and adaptations](../../start/template/docs/upgrades.md).
+Follow [Adapting the verifier](checks.md#adapting-the-verifier) for changes. Plugin updates
+leave existing tasks untouched. Frozen copies follow controlled repair.
 
 ## Steps
 
-For a screened candidate with a repository profile, `scaffold.py` uses the
-[recorded design](../../start/template/docs/files.md#candidate-designs) and prints what remains.
-With `--like`, it copies shared commands, globs, `verify.py` and judges from a validated task.
-Read and correct the result as the steps below say. Run reused controls on each new task.
-
-Follow the [build workflow](../SKILL.md#coordinate-a-build) for authoring, validation and review.
-Pass ready candidates together to `scaffold.py` and ready tasks together to `check_task.py`.
+Follow the [build workflow](../SKILL.md#coordinate-a-build). For screened candidates,
+`scaffold.py` uses the [recorded design](../../start/template/docs/files.md#candidate-designs)
+and lists unfinished work. Check the result against the steps below and run reused
+controls on every new task.
 
 1. **Commits.** The start and fix commits ([sources](sources.md)) and the fix date; whether the
    source is public comes from scope.
@@ -112,8 +89,7 @@ Pass ready candidates together to `scaffold.py` and ready tasks together to `che
 
 ## Validation
 
-Oracle/nop health alone does not establish that the agent can work normally or that every
-legitimate solution passes. Before freezing, collect evidence for all three:
+Collect the following evidence before freezing.
 
 - **Agent environment.** In a fresh instance of the final task environment, before verifier
   restoration or hidden-test installation, run the repository's documented test/build commands

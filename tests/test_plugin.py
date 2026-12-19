@@ -2,26 +2,17 @@
 
 from __future__ import annotations
 
-import importlib.util
 import re
 import unittest
 from urllib.parse import unquote, urlsplit
 
 from helpers import EXAMPLES, PLUGIN, TEMPLATE
 
-spec = importlib.util.spec_from_file_location("relai_release", PLUGIN / "scripts/release.py")
-release = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(release)
-
-
 def guidance():
     return sorted([*PLUGIN.glob("skills/**/*.md"), *PLUGIN.glob("*.md")])
 
 
 class PluginTest(unittest.TestCase):
-    def test_versions_agree(self):
-        release.check(PLUGIN)
-
     def test_decision_records_are_committed_and_scratch_is_not(self):
         ignored = {line.strip().rstrip("/") for line in (TEMPLATE / "gitignore").read_text().splitlines() if line.strip()}
         self.assertIn("work", ignored)

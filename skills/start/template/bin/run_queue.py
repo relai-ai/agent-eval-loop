@@ -27,23 +27,17 @@ prints each pair's finished, missing and running trials. It calls models only th
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shlex
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import evals_config, harbor_version, load_json, relai_root, secret_values, test_key
+from _common import evals_config, harbor_version, load_json, relai_root, save_json, secret_values, test_key, utc_now
 
 POLL_SECONDS = 15
-
-
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def alive(pid) -> bool:
@@ -101,9 +95,7 @@ class Queue:
         return load_json(self.path)
 
     def save(self, state: dict) -> None:
-        temp = self.path.with_suffix(".json.tmp")
-        temp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-        temp.replace(self.path)
+        save_json(self.path, state)
 
 
 def agents_by_id(relai_dir: Path) -> dict:
@@ -133,7 +125,7 @@ def init(args, queue: Queue) -> int:
     items = [{"task": str(task), "key": test_key(task, queue.relai_dir), "agent": agent, "jobs": []}
              for task in tasks for agent in wanted]
     queue.run_dir.mkdir(parents=True, exist_ok=True)
-    queue.save({"created": now(), "attempts": args.attempts, "env": args.env, "parallel": args.parallel,
+    queue.save({"created": utc_now(), "attempts": args.attempts, "env": args.env, "parallel": args.parallel,
                 "max_retries": args.max_retries, "harbor_args": args.harbor_arg or [], "items": items})
     print(f"queued {len(items)} pair(s): {len(tasks)} task(s) x {len(wanted)} agent(s) in {queue.path}")
     return 0
@@ -192,7 +184,7 @@ def run(args, queue: Queue) -> int:
             if done:
                 code = proc.returncode if proc is not None else None
                 item.pop("running", None)
-                item.setdefault("history", []).append({"job": item["jobs"][-1], "ended": now(), "exit": code})
+                item.setdefault("history", []).append({"job": item["jobs"][-1], "ended": utc_now(), "exit": code})
                 del running[index]
                 counts = pair_state(queue.run_dir, item, state["attempts"], state["max_retries"])
                 print(f"{item['key']} {item['agent']}: job {item['jobs'][-1]} ended (exit {code}); "
@@ -231,7 +223,7 @@ def run(args, queue: Queue) -> int:
                                     env=harbor_env(queue.relai_dir, agent), start_new_session=True)
             item["jobs"].append(job)
             starts[index] = starts.get(index, 0) + 1
-            item["running"] = {"pid": proc.pid, "job": job, "started": now()}
+            item["running"] = {"pid": proc.pid, "job": job, "started": utc_now()}
             running[index] = proc
             queue.save(state)
             print(f"{item['key']} {item['agent']}: started {job} ({counts['missing']} attempt(s))", flush=True)

@@ -9,8 +9,10 @@ import os
 import re
 import signal
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 HARBOR_PYTHON = "3.12"
@@ -172,6 +174,23 @@ def load_toml(path: Path) -> dict:
 def load_json(path: Path):
     with path.open("r", encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def json_digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def save_json(path: Path, data, *, indent: int = 2) -> None:
+    """Replace a record only after the complete JSON is on disk."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        temp = Path(folder) / path.name
+        temp.write_text(json.dumps(data, indent=indent) + "\n", encoding="utf-8")
+        temp.replace(path)
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def trial_trajectory(trial_dir: Path) -> Path:

@@ -5,30 +5,19 @@ description: Build and run evals for the coding agent a team uses, including one
 
 # Evals for coding agents
 
-Read `relai/README.md`, or the bundled [contract](../start/template/README.md) when absent; use the
-[start skill](../start/SKILL.md) to set up `relai/` when it is missing. The methods below are
-starting points: adapt their order, tools and effort to the request. The rules say which guarantees
-bind.
+Read `relai/README.md` or the bundled [contract](../start/template/README.md).
+Use [start](../start/SKILL.md) to set up a missing project. The user chooses whether
+`relai/` lives in the source repository or a separate one after you explain the
+tradeoffs and recommend a location ([scope](references/scope.md)). Tasks can draw
+on any repository in scope.
 
-Here the agent under test is the coding agent the team uses, which Harbor installs at the model,
-version and setup the team uses. Often there is one such agent, and the first question is how it
-does on the team's work; that run is the baseline. A later question may be whether a change helps:
-a new model or version, an edit to its instruction files, a skill or hook. Comparing changes or
-other agents is optional; never assume it. The **eval project** holds `relai/`: the source
-repository or a separate one, which the user chooses after you lay out the pros and cons and
-recommend one ([scope](references/scope.md), *The repository*). Task source can come from this or
-other scoped repositories, and reaches each task's workspace only up to its starting commit.
-
-Goal: tasks from the team's real work that any coding agent can run, that a correct fix passes
-and the untouched code fails, and that nothing in the workspace answers; and honest observations
-of how each version of the agent or setup does on them.
+Measure the coding agent as the team uses it. A baseline can stand alone.
+Adapt the methods and effort to the request while keeping the [rules](#rules).
 
 ## Pick the mode
 
-Apply the shared [purpose guidance](../start/template/README.md#establish-the-purpose) before
-selecting tasks or designing measurements. Baseline versus comparison and model/setup choices
-are separate from the decision the user wants supported, desired coverage/difficulty and outcome
-priorities. Reuse existing answers and clarify only consequential gaps.
+[Establish the purpose](../start/template/README.md#establish-the-purpose) before selecting
+tasks. Reuse existing decisions about coverage, difficulty and priorities.
 
 - **Scope** (first time, sized to the request; [scope](references/scope.md)) - the agent under test as the team runs it,
   source repositories, what "good" means beyond passing tests (drafted from the team's own files),
@@ -89,12 +78,9 @@ while others continue.
 
 For a batch, record stage start and finish times in `STATUS.md` or link existing logs. Note time
 waiting for user input, time to first freeze, and which findings caused edits or reruns.
-Report elapsed time from the clock, since stages overlap. Flag any resource warnings
-when comparing timings. Before parallel work, the build commands check host load.
-Profiling, replay and validation also compare estimated worker demand and current
-container usage with engine capacity when available. A warning leaves the run
-unchanged. For a repeat, wait for competing work to finish or lower `--jobs`
-if the comparison allows it.
+Report wall time because stages overlap. Flag resource warnings when comparing timings.
+They leave the run unchanged. For a repeat, wait for competing work to finish or lower
+`--jobs` if the comparison allows it.
 
 ## Keep the user oriented
 
@@ -131,21 +117,10 @@ README is part of the runner's task checksum, so later comparisons would report 
   when [calibration](references/calibration.md) applies, the diff judges' agreement with
   maintainers' verdicts is recorded, or that the user declined it or the history was too thin;
   the answers are in `decisions.md`.
-- **Build:**
-  - **Task list approved:** the user, or an independent reviewer when the approval is delegated
-    (by an agreement or a recorded choice in `decisions.md`),
-    approved the task list below.
-  - Each task is under `relai/tests/<id>/` in the agent-neutral format, with a `README.md` stating
-    source, behavior, evaluators, known failures and contamination; `check_task.py` passes.
-  - **Healthy:** an oracle run (the reference fix) scored every outcome check at full marks and a
-    nop run (the untouched code) failed the primary check; the agent's working environment and
-    evaluator validity were also checked ([validation](references/task-format.md#validation)).
-    These checks call no model.
-  - **Reviewed:** a fresh review ([review-coding-task](references/review-coding-task.md)) approved
-    each task; each finding was fixed or recorded with a reason, and every change after the review
-    was confirmed, before the check preview.
-  - **Checks previewed:** the user, or the delegated reviewer, approved the preview below, which
-    includes the review's verdict and what changed after it; `freeze.py` ran.
+- **Build:** Each agent-neutral task under `relai/tests/<id>/` passes `check_task.py`
+  and [validation](references/task-format.md#validation). Its [README](#one-task-record-two-decisions)
+  links the evidence and independent review. Confirm both approvals (task selection and
+  scoring preview), including any delegated decisions, and freeze the reviewed revision.
 - **Run:** every version run (one is enough) ran the same frozen tasks with the same attempts and
   judges were scored; you reported, per version, the primary check's solved rate and the mean over
   recorded checks, with pass or fail beside it once `[scoring].pass_mark` is set, with scored/attempted counts

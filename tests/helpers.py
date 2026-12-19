@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -63,6 +64,20 @@ out.joinpath("feedback.json").write_text(json.dumps({"looks-up-order": "replied"
 
 HARBOR_TEST_VERSION = "0.30.0"
 ATIF_V2 = Path(__file__).parent / "fixtures/trajectory.atif.jsonl"
+
+
+def load_script(path: Path):
+    """Load a fresh script with its project imports without leaking search paths into later tests."""
+    spec = importlib.util.spec_from_file_location(f"relai_{path.stem}", path)
+    module = importlib.util.module_from_spec(spec)
+    with patch.object(sys, "path", [str(path.parent), str(TEMPLATE / "bin"), *sys.path]), \
+            patch.dict(sys.modules, {spec.name: module}):
+        spec.loader.exec_module(module)
+    return module
+
+
+def load_checker(name: str):
+    return load_script(TEMPLATE / "bin" / f"{name}.py")
 
 
 def container_engine() -> bool:

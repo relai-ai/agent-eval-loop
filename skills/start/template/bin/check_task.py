@@ -57,7 +57,6 @@ import math
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -67,12 +66,13 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _history import apply_increment
+from _history import bundle_contents
+from _verifier import validate_scores, verifier_object
 from _common import (
     ENV_EXAMPLE_NAMES, HARBOR_PYTHON, JUNK_DIRS, Report, declared_evaluators, dir_digest,
     evals_config, relai_root, expand_globs, file_sha256, frozen_state, load_toml, normalized, repo_root,
     scan_secrets, secret_values, test_key, walk_files, runner_settings, pass_mark, harbor_version,
-    evaluator_criteria, glob_regex, judge_input_error, load_controls, on_level, profile_digest, score_levels,
+    evaluator_criteria, glob_regex, judge_input_error, load_controls, profile_digest, score_levels,
     scoring_marks, controls_record, load_json, REPO_KEY_RE,
 )
 
@@ -193,7 +193,7 @@ def check_evaluators(task: Path, config: dict, report: Report) -> list[dict]:
 
 
 def check_static(task: Path, relai_dir: Path, report: Report, native: bool = False, cloud: bool = False,
-                 frozen_key: str | None = None) -> dict:
+                 frozen_key: str | None = None, review: bool = False, like: Path | None = None) -> dict:
     toml_path = task / "task.toml"
     if not toml_path.is_file():
         report.error("task.toml not found")
@@ -221,7 +221,8 @@ def check_static(task: Path, relai_dir: Path, report: Report, native: bool = Fal
             rel = (Path(current) / name).relative_to(task)
             report.error(f"{rel} is a cache or dependency folder; remove it (it breaks or bloats image builds)")
         dirs[:] = [d for d in dirs if d not in JUNK_DIRS]
-    for path in walk_files(task, JUNK_DIRS):
+    files = list(walk_files(task, JUNK_DIRS))
+    for path in files:
         rel = path.relative_to(task)
         name = rel.name
         if name == ".env" or (name.startswith(".env.") and name not in ENV_EXAMPLE_NAMES):
@@ -233,7 +234,7 @@ def check_static(task: Path, relai_dir: Path, report: Report, native: bool = Fal
                          "checksum, so graders can run without them; remove it")
 
     values = secret_values(relai_dir)
-    scan_secrets(walk_files(task, JUNK_DIRS), values, task, report)
+    scan_secrets(files, values, task, report)
     harness = relai_dir / "harness"
     if harness.is_dir():
         scan_secrets(walk_files(harness, JUNK_DIRS), values, relai_dir, report)
@@ -244,11 +245,12 @@ def check_static(task: Path, relai_dir: Path, report: Report, native: bool = Fal
 
     key = frozen_key or test_key(task, relai_dir)
     frozen = frozen_state(relai_dir).get("tests", {}).get(key)
+    digest = dir_digest(task) if frozen else None
     if frozen_key and not frozen:
         report.error(f"--frozen {frozen_key}: relai/frozen.json has no test with that key")
-    elif frozen and frozen.get("digest") != dir_digest(task):
+    elif frozen and frozen.get("digest") != digest:
         report.warn("changed since it was frozen" + (f" as {key} ({frozen['digest'][:12]} then, "
-                    f"{dir_digest(task)[:12]} now)" if frozen_key else "")
+                    f"{digest[:12]} now)" if frozen_key else "")
                     + "; a change needs a reason (freeze.py --reason) and a fresh review")
         original = relai_dir / key
         if frozen_key and original.resolve() != task and (original / "task.toml").is_file():
@@ -257,6 +259,11 @@ def check_static(task: Path, relai_dir: Path, report: Report, native: bool = Fal
                         + (" ..." if len(differs) > 12 else ""))
     elif frozen_key:
         report.note(f"identical to the frozen {key} ({frozen['digest'][:12]})")
+    if (review or like) and config and not report.errors:
+        try:
+            review_evidence(task, config, relai_dir, like, report, digest)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            report.error(f"cannot prepare coding task review: {exc}")
     return config
 
 
@@ -281,145 +288,6 @@ LEAK_MIN_BYTES = 20
 
 
 BUNDLE_NOTE_BYTES = 100 * 1024 * 1024
-BUNDLE_CACHE_LIMIT = 256
-
-
-def private_cache_dir(folder: Path, uid: int) -> bool:
-    """Ensure folder is a directory owned by uid with no group or world permissions."""
-    try:
-        if not folder.exists() and not folder.is_symlink():
-            folder.mkdir(parents=True, mode=0o700, exist_ok=True)
-        info = os.lstat(folder)
-        return stat.S_ISDIR(info.st_mode) and info.st_uid == uid and (info.st_mode & 0o077) == 0
-    except OSError:
-        return False
-
-
-def bundle_cache_path() -> Path | None:
-    uid = os.getuid() if hasattr(os, "getuid") else 0
-    candidates = []
-    xdg = os.environ.get("XDG_CACHE_HOME")
-    if xdg:
-        candidates.append(Path(xdg) / "relai")
-    try:
-        candidates.append(Path.home() / ".cache" / "relai")
-    except RuntimeError:
-        pass
-    candidates.append(Path(tempfile.gettempdir()) / f"relai-{uid}")
-    for folder in candidates:
-        if private_cache_dir(folder, uid):
-            return folder / "bundle-checks.json"
-    return None
-
-
-def read_bundle_cache(cache_file: Path | None) -> dict:
-    if cache_file is None:
-        return {}
-    uid = os.getuid() if hasattr(os, "getuid") else 0
-    if not private_cache_dir(cache_file.parent, uid):
-        return {}
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(cache_file, flags)
-    except OSError:
-        return {}
-    try:
-        with os.fdopen(fd, "r", encoding="utf-8") as handle:
-            info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or (info.st_mode & 0o077) != 0:
-                return {}
-            loaded = json.load(handle)
-            return loaded if isinstance(loaded, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def write_bundle_cache(cache_file: Path | None, cache_key: str, value: list) -> None:
-    if cache_file is None:
-        return
-    uid = os.getuid() if hasattr(os, "getuid") else 0
-    if not private_cache_dir(cache_file.parent, uid):
-        return
-    try:
-        if cache_file.exists() or cache_file.is_symlink():
-            info = os.lstat(cache_file)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
-                return
-        existing = read_bundle_cache(cache_file)
-        existing.pop(cache_key, None)
-        existing[cache_key] = value
-        while len(existing) > BUNDLE_CACHE_LIMIT:
-            existing.pop(next(iter(existing)))
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=cache_file.parent,
-                                         prefix=".relai-bundle-", delete=False) as temp:
-            os.fchmod(temp.fileno(), 0o600)
-            json.dump(existing, temp)
-            temp_path = Path(temp.name)
-        temp_path.replace(cache_file)
-    except OSError:
-        pass
-
-
-def nested_eval_state(clone: Path, head: str) -> tuple[list[str], list[str]]:
-    """(eval dirs, bundles) in the head's tree: RELAI state and git bundles the workspace would carry."""
-    listed = subprocess.run(["git", "-C", str(clone), "ls-tree", "-r", "--name-only", head],
-                            capture_output=True, text=True)
-    paths = listed.stdout.splitlines()
-    eval_dirs = []
-    for path in paths:
-        if path == "README.md" or path.endswith("/README.md"):
-            parent = path[: -len("README.md")]
-            if f"{parent}bin/check_task.py" in paths:
-                text = subprocess.run(["git", "-C", str(clone), "cat-file", "-p", f"{head}:{path}"],
-                                      capture_output=True, text=True).stdout
-                if text.lstrip().startswith("<!-- relai"):
-                    eval_dirs.append(parent.rstrip("/") or ".")
-    return eval_dirs, [p for p in paths if p.endswith(".bundle")]
-
-
-def bundle_contents(bundle: Path, commits: list[str], fixtures: dict | None = None, increment: Path | None = None
-                    ) -> tuple[list[str], list[str], list[str], list[str]]:
-    """(present, heads, eval dirs, bundles): which of these commits a clone of the bundle contains, its heads,
-    and any RELAI state or git bundles in the heads' trees."""
-    cache_file = bundle_cache_path()
-    cache_key = None
-    try:
-        identity = file_sha256(bundle) + ("+" + file_sha256(increment) if increment else "")
-        cache_key = f"{identity}:{','.join(commits)}"
-        if fixtures:
-            cache_key += ":" + hashlib.sha256(json.dumps(fixtures, sort_keys=True).encode()).hexdigest()
-        cached = read_bundle_cache(cache_file).get(cache_key)
-        if isinstance(cached, list) and len(cached) == 4:
-            return cached[0], cached[1], cached[2], cached[3]
-    except (OSError, ValueError, AttributeError):
-        cache_key = None
-    listed = subprocess.run(["git", "bundle", "list-heads", str(bundle)], capture_output=True, text=True)
-    heads = [line.split()[0] for line in listed.stdout.splitlines() if line.strip()]
-    with tempfile.TemporaryDirectory(prefix="relai-bundle-check-") as tmp:
-        clone = Path(tmp) / "clone"
-        ran = subprocess.run(["git", "clone", "-q", "--mirror", str(bundle), str(clone)], capture_output=True, text=True)
-        if ran.returncode:
-            raise ValueError(f"cannot clone the bundle: {ran.stderr.strip()[-300:]}")
-        if increment:
-            try:
-                heads = [apply_increment(clone, increment.resolve())]
-            except RuntimeError as exc:
-                raise ValueError(f"cannot apply start.bundle: {exc}") from exc
-        for path, entry in (fixtures or {}).items():
-            data = subprocess.run(["git", "-C", str(clone), "cat-file", "blob", f"{entry['start']}:{path}"],
-                                  capture_output=True)
-            if data.returncode or hashlib.sha256(data.stdout).hexdigest() != entry["sha256"]:
-                raise ValueError(f"Git fixture {path} is missing or differs from the manifest")
-        present = [c for c in commits if subprocess.run(
-            ["git", "-C", str(clone), "cat-file", "-e", f"{c}^{{commit}}"], capture_output=True).returncode == 0]
-        eval_dirs, bundles = [], []
-        for head in heads:
-            found = nested_eval_state(clone, head)
-            eval_dirs += [d for d in found[0] if d not in eval_dirs]
-            bundles += [b for b in found[1] if b not in bundles]
-    if cache_key:
-        write_bundle_cache(cache_file, cache_key, [present, heads, eval_dirs, bundles])
-    return present, heads, eval_dirs, bundles
 
 
 def is_root(user) -> bool:
@@ -634,22 +502,19 @@ def review_snapshot(task: Path, coding: dict, relai_dir: Path, report: Report) -
         report.note(f"Snapshot matches all {len(manifest)} files selected by the protected and restore globs at {start[:12]}")
 
 
-def review_evidence(task: Path, config: dict, relai_dir: Path, like: Path | None, report: Report) -> None:
+def review_evidence(task: Path, config: dict, relai_dir: Path, like: Path | None, report: Report,
+                    digest: str | None = None) -> None:
     """Show reviewers which setup inputs match and what the local controls actually measured."""
-    from controls import plan
-    from freeze import controls_problem
-
     key = test_key(task, relai_dir)
-    digest = dir_digest(task)
+    digest = digest or dir_digest(task)
     report.note(f"Review revision {digest} (check README.md separately)")
     review_snapshot(task, config["metadata"]["relai"]["coding"], relai_dir, report)
     if like:
-        reference = load_toml(like / "task.toml")
-        base = shared_inputs(like, reference)
         current = shared_inputs(task, config)
+        base = current if like == task else shared_inputs(like, load_toml(like / "task.toml"))
         if base["coding.repo"] != current["coding.repo"]:
             raise ValueError("--like task belongs to a different repository")
-        report.note(f"Example {like.name} revision {dir_digest(like)}")
+        report.note(f"Example {like.name} revision {digest if like == task else dir_digest(like)}")
         same = sorted(k for k in base.keys() & current.keys() if base[k] == current[k])
         changed = sorted((base.keys() | current.keys()) - set(same))
         report.note("Matching setup inputs: " + ", ".join(same))
@@ -658,6 +523,9 @@ def review_evidence(task: Path, config: dict, relai_dir: Path, like: Path | None
     if not path.exists():
         report.note("No local validation record yet")
         return
+    from controls import plan
+    from freeze import controls_problem
+
     problem = controls_problem(task, relai_dir, key, digest, [])
     if problem:
         report.note(f"Local validation incomplete: {problem}")
@@ -1542,76 +1410,25 @@ def run_verifier(task: Path, config: dict, report: Report, fixture: Path | None)
 
 def validate_verifier_outputs(verifier: Path, config: dict, case: str, report: Report,
                               expected_errors: set[str] | None = None, error_hint: str = "") -> list[float]:
-    expected_errors = expected_errors or set()
-    evaluators = declared_evaluators(config)
-    codes = [ev for ev in evaluators if ev.get("type") == "code"]
-    code_ids = {ev["id"] for ev in codes}
-    for ev_id in sorted(expected_errors - code_ids):
-        report.error(f"{case}: expected error {ev_id!r} is not a declared code evaluator")
-    rewards, feedback, errors = read_verifier_outputs(verifier, case, report)
-    for ev_id, error in errors.items():
-        if ev_id in rewards:
-            report.error(f"{case}: evaluator {ev_id} has both a score and an error")
-        if not isinstance(error, str) or not error.strip():
-            report.error(f"{case}: evaluator {ev_id} has no error message")
-        if ev_id not in expected_errors:
-            report.error(f"{case}: evaluator {ev_id} reported an unexpected error: {str(error)[-600:]}.{error_hint}")
-    scores = []
-    for ev in codes:
-        ev_id, low, high = ev["id"], ev.get("min_score", 0.0), ev.get("max_score", 1.0)
-        if ev_id in expected_errors:
-            if ev_id not in errors:
-                report.error(f"{case}: evaluator {ev_id} did not report its expected error")
-            continue
-        if ev_id in errors:
-            continue
-        value = rewards.get(ev_id)
-        if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
-            report.error(f"{case}: reward.json has no numeric score for declared evaluator {ev_id}")
-            continue
-        if not low <= value <= high:
-            report.error(f"{case}: evaluator {ev_id} scored {value}, outside [{low}, {high}]")
-        elif not on_level(value, score_levels(ev)):
-            report.error(f"{case}: evaluator {ev_id} scored {value}, not one of its levels {score_levels(ev)}")
-        message = feedback.get(ev_id)
-        if not isinstance(message, str) or not message.strip():
-            report.error(f"{case}: feedback.json has no feedback for evaluator {ev_id}")
-        scores.append(normalized(value, low, high))
-    for key in rewards:
-        if key not in {ev["id"] for ev in evaluators}:
-            report.warn(f"{case}: reward.json key {key!r} is not a declared evaluator")
-    return scores
-
-
-def read_verifier_outputs(verifier: Path, case: str, report: Report):
-    rewards: dict = {}
-    if (verifier / "reward.json").is_file():
-        try:
-            rewards = json.loads((verifier / "reward.json").read_text())
-        except (ValueError, OSError) as exc:
-            report.error(f"{case}: cannot read reward.json as JSON: {exc}")
-        if not isinstance(rewards, dict):
-            report.error(f"{case}: reward.json must be an object of evaluator id to number")
-            rewards = {}
-    elif (verifier / "reward.txt").is_file():
-        report.error(f"{case}: verifier wrote reward.txt; write reward.json with one key per declared code evaluator")
-    else:
-        stdout = (verifier / "test-stdout.txt")
-        tail = stdout.read_text(errors="replace")[-800:] if stdout.is_file() else ""
-        report.error(f"{case}: verifier wrote no reward file. test.sh output tail:\n{tail}")
-    feedback, errors = {}, {}
-    for name, target in (("feedback.json", feedback), ("errors.json", errors)):
+    def read(name: str) -> dict:
         path = verifier / name
-        if path.is_file():
-            try:
-                data = json.loads(path.read_text())
-                if isinstance(data, dict):
-                    target.update(data)
-                else:
-                    report.error(f"{case}: {name} must be a JSON object keyed by evaluator id")
-            except (ValueError, OSError) as exc:
-                report.error(f"{case}: cannot read {name} as JSON: {exc}")
-    return rewards, feedback, errors
+        if not path.is_file():
+            return {}
+        try:
+            return verifier_object(path.read_text(), name, case, report)
+        except (OSError, UnicodeError) as exc:
+            report.error(f"{case}: cannot read {name} as JSON: {exc}")
+            return {}
+
+    if not (verifier / "reward.json").is_file():
+        if (verifier / "reward.txt").is_file():
+            report.error(f"{case}: verifier wrote reward.txt; write reward.json with one key per declared code evaluator")
+        else:
+            stdout = (verifier / "test-stdout.txt")
+            tail = stdout.read_text(errors="replace")[-800:] if stdout.is_file() else ""
+            report.error(f"{case}: verifier wrote no reward file. test.sh output tail:\n{tail}")
+    return validate_scores(config, case, report, read("reward.json"), read("feedback.json"), read("errors.json"),
+                           expected_errors, error_hint)
 
 
 SYNCED_FOLDERS = {"Mobile Documents", "iCloud Drive", "iCloudDrive", "CloudStorage", "Dropbox", "OneDrive",
@@ -1697,12 +1514,8 @@ def main() -> int:
     status |= suite.emit("relai.toml", args.json)
     for task in tasks:
         report = Report()
-        config = check_static(task, relai_dir, report, native, cloud=args.cloud, frozen_key=args.frozen)
-        if (args.review or args.like) and config and not report.errors:
-            try:
-                review_evidence(task, config, relai_dir, args.like, report)
-            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-                report.error(f"cannot prepare coding task review: {exc}")
+        config = check_static(task, relai_dir, report, native, cloud=args.cloud, frozen_key=args.frozen,
+                              review=args.review, like=args.like)
         if loaded.get(str(task)):
             report.error(f"Harbor cannot load it: {loaded[str(task)]}")
         elif not args.no_harbor and not native and (not loaded or HARBOR_SKIPPED in loaded):

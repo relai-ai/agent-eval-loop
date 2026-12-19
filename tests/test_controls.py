@@ -6,7 +6,6 @@ Run: python3 -m unittest discover -s tests"""
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -15,22 +14,13 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from helpers import TEMPLATE, Repo, harbor_trial
-from test_coding_evals import CALC, fill_task, have_pytest, make_bundle, make_source_repo, protect, sh
-
-
-def load_controls():
-    spec = importlib.util.spec_from_file_location("relai_controls", TEMPLATE / "bin" / "controls.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(TEMPLATE / "bin"))
-    spec.loader.exec_module(module)
-    return module
+from helpers import Repo, harbor_trial, load_checker
+from test_coding_evals import CALC, fill_task, have_pytest, make_bundle, make_source_repo, sh
 
 
 UNFORMATTED = ("diff --git a/pkg/mod.py b/pkg/mod.py\nnew file mode 100644\n--- /dev/null\n+++ b/pkg/mod.py\n"
@@ -55,7 +45,7 @@ EXCLUDE_HONORING_TOOL = (
 
 class ResourceWarningTest(unittest.TestCase):
     def setUp(self):
-        self.module = load_controls()
+        self.module = load_checker("_engine")
         self.engine = self.module.Engine("docker")
         self.engine.call = unittest.mock.Mock()
         self.engine.call.return_value = (0, "8 17179869184 0")
@@ -131,6 +121,24 @@ class ResourceWarningTest(unittest.TestCase):
         self.assertIn("--jobs 8", self.output.getvalue())
 
 
+class ScriptedEngine:
+    def __init__(self, replies):
+        self.replies, self.scripts = list(replies), []
+
+    def start(self, image, cpus, memory_mb):
+        return "c1"
+
+    def copy(self, name, source, dest):
+        self.scripts.append(f"copy {source.name} {dest}")
+
+    def run(self, name, script, user="root", workdir=None, timeout=None):
+        self.scripts.append(f"{user}: {script}")
+        return self.replies.pop(0) if self.replies else (0, "")
+
+    def remove(self, name):
+        self.scripts.append("remove")
+
+
 class ControlsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="relai-controls-"))
@@ -140,7 +148,7 @@ class ControlsTest(unittest.TestCase):
                                                f'[coding_evals]\nrepos = {{ calc = "{self.src["repo"]}" }}\n')
         self.bundle = make_bundle(self.src, self.tmp / "repo.bundle")
         self.task = fill_task(self.project, self.src, self.bundle)
-        self.controls = load_controls()
+        self.controls = load_checker("controls")
 
     def tearDown(self) -> None:
         self.project.close()
@@ -300,44 +308,26 @@ class ControlsTest(unittest.TestCase):
     def test_run_control_judges_scores_hangs_and_unrunnable_commands(self):
         module = self.controls
 
-        class FakeEngine(module.Engine):
-            def __init__(self, replies):
-                super().__init__("fake")
-                self.replies, self.scripts = list(replies), []
-
-            def start(self, image, cpus, memory_mb):
-                return "c1"
-
-            def copy(self, name, source, dest):
-                self.scripts.append(f"copy {source.name} {dest}")
-
-            def run(self, name, script, user="root", workdir=None, timeout=None):
-                self.scripts.append(f"{user}: {script}")
-                return self.replies.pop(0) if self.replies else (0, "")
-
-            def remove(self, name):
-                self.scripts.append("remove")
-
         settings = {"workspace": "/app", "agent_user": "coder", "cpus": 2, "memory_mb": 4096}
         first = {"id": "first-command", "command": "npm run test:unit", "timeout": 5.0, "stand_in": False}
         for reply, ok in (((None, "timed out after 5.0 s"), False), ((127, "npm: not found"), False),
                           ((1, "1 failing"), True)):
-            engine = FakeEngine([reply])
+            engine = ScriptedEngine([reply])
             result = module.run_control(engine, "img", self.task, settings, first)
             self.assertEqual(result["ok"], ok, result)
             self.assertEqual(engine.scripts[-1], "remove")
         self.assertIn("did not finish within 5 s",
-                      module.run_control(FakeEngine([(None, "")]), "img", self.task, settings, first)["detail"])
+                      module.run_control(ScriptedEngine([(None, "")]), "img", self.task, settings, first)["detail"])
         control = {"id": "regression", "solve": True, "patch": "regression.patch", "expect": {"no-regressions": 0}}
         self.standard()
-        engine = FakeEngine([(0, ""), (0, ""), (0, ""), (0, ""), (0, '{"no-regressions": 1.0}')])
+        engine = ScriptedEngine([(0, ""), (0, ""), (0, ""), (0, ""), (0, '{"no-regressions": 1.0}')])
         result = module.run_control(engine, "img", self.task, settings, control)
         self.assertFalse(result["ok"])
         self.assertEqual(result["detail"], "no-regressions 1.0 (expected 0)")
         self.assertIn("root: bash /solution/solve.sh", engine.scripts)
         self.assertIn("coder: git apply --whitespace=nowarn /tmp/relai-controls/regression.patch", engine.scripts)
         self.assertNotIn("preview", result)
-        engine = FakeEngine([(0, "")] * 4 + [(0, '{"no-regressions": 0}'),
+        engine = ScriptedEngine([(0, "")] * 4 + [(0, '{"no-regressions": 0}'),
                                               (0, '{"no-regressions": "AssertionError: wrong type"}')])
         result = module.run_control(engine, "img", self.task, settings, control)
         self.assertTrue(result["ok"])
@@ -350,19 +340,19 @@ class ControlsTest(unittest.TestCase):
         replies = [(0, "")] * 4 + [(0, json.dumps(scores))]
         for messages, errors, expected in ((json.dumps(feedback), "{}", True), ("{}", "{}", False),
                                            ("not JSON", "{}", False), (json.dumps(feedback), '{"lint":"error"}', False)):
-            engine = FakeEngine([*replies, (0, messages), (0, errors)])
+            engine = ScriptedEngine([*replies, (0, messages), (0, errors)])
             result = module.run_control(engine, "img", self.task, {**settings, "preview": True}, control)
             self.assertEqual(result["ok"], expected, result)
             self.assertIn("root: bash /tests/test.sh", engine.scripts)
             if expected:
                 self.assertEqual(result["preview"]["feedback"], feedback)
-        engine = FakeEngine([(0, ""), (0, ""), (1, "error: patch failed")])
+        engine = ScriptedEngine([(0, ""), (0, ""), (1, "error: patch failed")])
         self.assertIn("patch failed (exit 1)", module.run_control(engine, "img", self.task, settings, control)["detail"])
 
 
     def test_an_unchanged_passing_control_is_reused_and_a_changed_one_runs_again(self):
         self.standard()
-        module = load_controls()
+        module = self.controls
         ran, removed = [], []
 
         class FakeEngine(module.Engine):
@@ -434,7 +424,7 @@ class ControlsTest(unittest.TestCase):
 
 
     def test_a_failed_container_start_fails_one_control_and_stopping_removes_live_containers(self):
-        module = load_controls()
+        module = self.controls
 
         class FakeEngine(module.Engine):
             def __init__(self):
@@ -463,7 +453,7 @@ class ControlsTest(unittest.TestCase):
 
     def test_first_command_reports_left_files_and_can_take_the_profile_checks_result(self):
         self.standard()
-        module = load_controls()
+        module = self.controls
 
         class FakeEngine(module.Engine):
             def __init__(self):
@@ -706,7 +696,7 @@ class ControlsTest(unittest.TestCase):
 
     def test_several_tasks_run_in_one_pool_and_each_gets_its_record(self):
         self.standard()
-        module = load_controls()
+        module = self.controls
         other = self.task.parent / "second"
         shutil.copytree(self.task, other)
         text = (other / "task.toml").read_text().replace(self.task.name, "second")
@@ -749,7 +739,7 @@ class ControlsTest(unittest.TestCase):
 
     def test_a_control_key_follows_the_patch_the_environment_and_the_expectation(self):
         self.standard()
-        module = load_controls()
+        module = self.controls
         settings, controls = module.plan(self.task)
         before = module.control_keys(self.task, settings, controls)
         patch = self.task / "controls" / "regression.patch"
@@ -789,45 +779,27 @@ class ControlsTest(unittest.TestCase):
 
         module = self.controls
 
-        class FakeEngine(module.Engine):
-            def __init__(self, replies):
-                super().__init__("fake")
-                self.replies, self.scripts = list(replies), []
-
-            def start(self, image, cpus, memory_mb):
-                return "c1"
-
-            def copy(self, name, source, dest):
-                pass
-
-            def run(self, name, script, user="root", workdir=None, timeout=None):
-                self.scripts.append(script)
-                return self.replies.pop(0) if self.replies else (0, "")
-
-            def remove(self, name):
-                pass
-
         settings = {"workspace": "/app", "agent_user": "root", "cpus": None, "memory_mb": None}
-        engine = FakeEngine([(0, ""), (0, ""), (0, '{"fixes-the-bug": 0.0}')])
+        engine = ScriptedEngine([(0, ""), (0, ""), (0, '{"fixes-the-bug": 0.0}')])
         self.assertTrue(module.run_control(engine, "img", self.task, settings,
                                            {"id": "start", "expect": {"fixes-the-bug": 0.0}})["ok"])
-        self.assertIn("bash /tests/test.sh --only fixes-the-bug", engine.scripts)
+        self.assertIn("root: bash /tests/test.sh --only fixes-the-bug", engine.scripts)
 
-        ref_engine = FakeEngine([(0, ""), (0, ""), (0, ""), (0, '{"fixes-the-bug": 1.0}')])
+        ref_engine = ScriptedEngine([(0, ""), (0, ""), (0, ""), (0, '{"fixes-the-bug": 1.0}')])
         self.assertTrue(module.run_control(ref_engine, "img", self.task, settings,
                                            {"id": "reference", "solve": True, "full": True,
                                             "expect": {"fixes-the-bug": 1.0}})["ok"])
-        self.assertIn("bash /tests/test.sh", ref_engine.scripts)
+        self.assertIn("root: bash /tests/test.sh", ref_engine.scripts)
         self.assertFalse(any("--only" in s for s in ref_engine.scripts))
 
-        fallback = FakeEngine([(0, ""), (0, ""), (0, "{}"), (0, ""), (0, '{"fixes-the-bug": 0.0}')])
+        fallback = ScriptedEngine([(0, ""), (0, ""), (0, "{}"), (0, ""), (0, '{"fixes-the-bug": 0.0}')])
         self.assertTrue(module.run_control(fallback, "img", self.task, settings,
                                            {"id": "start", "expect": {"fixes-the-bug": 0.0}})["ok"])
         self.assertEqual([s for s in fallback.scripts if "test.sh" in s],
-                         ["bash /tests/test.sh --only fixes-the-bug", "bash /tests/test.sh"])
+                         ["root: bash /tests/test.sh --only fixes-the-bug", "root: bash /tests/test.sh"])
 
     def test_ready_results_publish_during_build_and_failed_controls_retry_alone(self):
-        module = load_controls()
+        module = self.controls
         published = threading.Event()
         ready, calls, reports = {"cached"}, [], []
 
@@ -856,7 +828,7 @@ class ControlsTest(unittest.TestCase):
 
     def test_existing_task_images_are_reused_unless_fresh_is_given(self):
         self.standard()
-        module = load_controls()
+        module = self.controls
         other = self.task.parent / "second"
         shutil.copytree(self.task, other)
         (other / "task.toml").write_text((other / "task.toml").read_text().replace(self.task.name, "second"))
@@ -900,9 +872,7 @@ class ControlsGateTest(unittest.TestCase):
         self.project = Repo()
         self.project.write("relai/relai.toml", '[harbor]\nversion = "0.25.0"\n\n[scoring]\npass_mark = 0.8\n')
         self.task = fill_task(self.project, self.src, make_bundle(self.src, self.tmp / "repo.bundle"))
-        sys.path.insert(0, str(TEMPLATE / "bin"))
-        import _common
-        self.common = _common
+        self.common = load_checker("_common")
 
     def tearDown(self) -> None:
         self.project.close()

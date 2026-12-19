@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import shutil
 import unittest
 import xml.etree.ElementTree as ElementTree
 
-from helpers import PLUGIN, Repo, harbor_job, harbor_trial
+from helpers import PLUGIN, Repo, harbor_job, harbor_trial, load_script
 
 SCRIPT = PLUGIN / "skills" / "verdict" / "scripts" / "verdict.py"
-spec = importlib.util.spec_from_file_location("relai_verdict", SCRIPT)
-verdict = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(verdict)
+verdict = load_script(SCRIPT)
 
 TASK_TOML = """[metadata.relai]
 id = "{id}"

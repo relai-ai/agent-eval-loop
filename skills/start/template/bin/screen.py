@@ -63,12 +63,13 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import DEFAULT_TEST_GLOBS, REPO_KEY_RE, exit_on_sigterm, fail, is_test_path, load_json, load_profile, relai_root
-from controls import Engine, Stoppable, default_jobs, find_engine, warn_contention
+from _common import (
+    DEFAULT_TEST_GLOBS, REPO_KEY_RE, exit_on_sigterm, fail, is_test_path, load_json, load_profile, relai_root, utc_now,
+)
+from _engine import Engine, Stoppable, default_jobs, find_engine, warn_contention
 from repo_profile import branch_tip, checkout, git, installed, source_repo
 
 DETERMINED_BY = ("request", "docs", "existing-test", "start-code", "review", "nothing")
@@ -82,10 +83,6 @@ MIN_LIMIT_AFTER_FIX = 120
 LIMIT_TIMES_FIX = 10
 PATCH_OPTIONS = ("--binary", "--no-ext-diff", "--no-color", "--no-renames", "--unified=3", "--src-prefix=a/",
                  "--dst-prefix=b/")
-
-
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def record_path(relai_dir: Path, key: str) -> Path:
@@ -228,7 +225,7 @@ def inventory(args, relai_dir: Path) -> int:
                 data["candidates"].append(candidate)
                 taken.add(candidate["id"])
                 counts["added"] += 1
-        data["scans"].append({"at": now(), "branch": branch, "head": head,
+        data["scans"].append({"at": utc_now(), "branch": branch, "head": head,
                               "since": args.since, "until": args.until, "max_files": args.max_files, **counts})
     print(f"{args.key}: scanned {counts['scanned']} changes on {branch}, added {counts['added']} candidates "
           f"({counts['already_recorded']} already recorded; skipped {counts['no_tests']} with no test change, "
@@ -523,7 +520,7 @@ def replay_candidate(engine, relai_dir: Path, key: str, profile: dict, git_dir: 
     with record(relai_dir, key) as data:
         stored = find(data, candidate["id"])
         stored["replays"].update(results)
-        stored["replayed"] = {"at": now(), "command": command, "start_fails": start_fails, "fix_passes": fix_passes,
+        stored["replayed"] = {"at": utc_now(), "command": command, "start_fails": start_fails, "fix_passes": fix_passes,
                               "start_timed_out": results["start"]["timed_out"]}
         if stored["state"] == "inventoried":
             stored["state"] = "replayed"
@@ -656,7 +653,7 @@ def set_verdict(candidate: dict, decision: str, reason: str, by: str) -> bool:
         print(f"refused: case(s) {', '.join(open_cases)} grade behavior that nothing at the start commit "
               "determines; resolve each case or drop the candidate (coding-evals sources.md)", file=sys.stderr)
         return False
-    candidate["verdict"] = {"decision": decision, "reason": reason, "by": by, "at": now()}
+    candidate["verdict"] = {"decision": decision, "reason": reason, "by": by, "at": utc_now()}
     candidate["state"] = STATES[decision]
     return True
 

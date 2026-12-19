@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import contextlib
 import getpass
-import importlib.util
 import io
 import json
 import os
@@ -23,16 +22,8 @@ import unittest.mock
 from argparse import Namespace
 from pathlib import Path
 
-from helpers import TEMPLATE, Repo
+from helpers import TEMPLATE, Repo, load_checker
 from test_coding_evals import CALC, fill_task, have_pytest, make_bundle, make_source_repo, sh
-
-
-def load(name: str):
-    sys.path.insert(0, str(TEMPLATE / "bin"))
-    spec = importlib.util.spec_from_file_location(f"relai_{name}", TEMPLATE / "bin" / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class FakeEngine:
@@ -88,8 +79,8 @@ class ScreeningTest(unittest.TestCase):
         self.project.write("relai/relai.toml", f'[coding_evals]\nrepos = {{ calc = "{self.src["repo"]}" }}\n')
         self.workspace = self.tmp / "container" / "app"
         self.engine = FakeEngine(self.workspace, self.tmp / "images")
-        self.screen = load("screen")
-        self.repo_profile = load("repo_profile")
+        self.screen = load_checker("screen")
+        self.repo_profile = load_checker("repo_profile")
         self.screen.find_engine = lambda requested: self.engine
         self.repo_profile.find_engine = lambda requested: self.engine
 
@@ -490,7 +481,7 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual(params["command_lint"], {"command": "lint .", "timeout_sec": 42})
         self.assertEqual(params["restore"], shared["restore"])
         self.assertIn('task.command("lint", "command_lint", "lint")', (task / "tests/verify.py").read_text())
-        _, plan = load("controls").plan(task)
+        _, plan = load_checker("controls").plan(task)
         self.assertEqual(sum(c["id"].startswith("bad-style/") for c in plan), 4)
         expected = {c["id"]: c["expect"] for c in plan if "expect" in c}
         self.assertEqual(expected["alternative"], expected["reference"])
@@ -614,7 +605,7 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual((second / "controls/break.patch").read_text(), patch.read_text())
         self.assertEqual(json.loads((second / "controls/controls.json").read_text())["controls"], [c])
         (second / "tests/verify.py").write_text("changed")
-        checker = load("check_task")
+        checker = load_checker("check_task")
         report = checker.Report()
         checker.review_evidence(second, tomllib.loads((second / "task.toml").read_text()), self.project.relai,
                                 first, report)
@@ -889,7 +880,7 @@ class ScreeningTest(unittest.TestCase):
         portable = self.tmp / "export"
         shutil.copytree(second, portable)
         shutil.rmtree(self.project.relai / "work")
-        checker = load("check_task")
+        checker = load_checker("check_task")
         start, fix = self.src["start"], self.src["fix"]
         self.assertEqual(checker.bundle_contents(first / "repo.bundle", [fix, tip])[:2], ([], [start]))
         base, delta = portable / "repo.bundle", portable / "start.bundle"
@@ -909,7 +900,7 @@ class ScreeningTest(unittest.TestCase):
             checker.bundle_contents(base, [tip], increment=delta)
 
     def test_shared_history_rejects_unrelated_starts_and_non_fast_forward(self):
-        history = load("_history")
+        history = load_checker("_history")
         repo = self.src["repo"]
         start, fix = self.src["start"], self.src["fix"]
         sh(repo, "git", "checkout", "-q", "--orphan", "other")
@@ -924,7 +915,7 @@ class ScreeningTest(unittest.TestCase):
         sh(repo, "git", "branch", "-f", "main", other)
         sh(repo, "git", "bundle", "create", str(wrong), "refs/heads/main")
         with self.assertRaisesRegex(ValueError, "cannot apply"):
-            load("check_task").bundle_contents(packer.bundle, [other], increment=wrong)
+            history.bundle_contents(packer.bundle, [other], increment=wrong)
         old_bytes = packer.bundle.read_bytes()
         packer.bundle.unlink()
         packer.bundle.write_bytes(b"corrupted")
@@ -971,7 +962,7 @@ class ScreeningTest(unittest.TestCase):
         self.assertTrue((workspace / "installed.marker").exists())
         self.assertFalse((workspace / ".git/objects/info/alternates").exists())
         self.assertEqual(len(engine.removed_images), 1)
-        controls = load("controls")
+        controls = load_checker("controls")
         record = self.project.relai / "work/screening/calc/history-image.json"
         saved = json.loads(record.read_text())
         context = self.project.relai / "tests/calc--one/environment"
@@ -997,10 +988,7 @@ class ScreeningTest(unittest.TestCase):
         self.assertFalse(record.exists())
 
     def test_bundle_contents_reuses_verified_bundle_by_hash_without_repo_writes(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("relai_check_task_cache", TEMPLATE / "bin" / "check_task.py")
-        checker = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(checker)
+        checker = load_checker("_history")
         bundle = make_bundle(self.src, self.tmp / "cached.bundle")
         calls = []
         real_run = checker.subprocess.run
