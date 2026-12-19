@@ -208,6 +208,7 @@ trajectory, evaluators that need one are "not recorded" and left out of the pass
 | `protected` | globs (`**` for any directories) of files that must stay as they were: existing tests, CI files, test-runner configuration; hidden test paths inside |
 | `new_files_ok` | protected globs where new files are welcome (new test files) |
 | `restore` | globs of files put back before any command runs, never held against the agent (`pyproject.toml`, `package.json`) |
+| `git_fixtures` | exact paths of known public test fixtures selected by `protected` or `restore`. After you confirm they contain no real credentials, `protect` records their SHA-256 without copying them. The checker verifies the start bundle and the verifier checks the bytes before restoring an edited or missing fixture from Git. |
 | `allowed_changes` | protected or restored globs the task allows to change |
 | `scope` | `{"allowed": [globs], "max_files": n}` |
 | `setup_files` | installed setup paths; installation is excluded, subsequent agent edits are counted |
@@ -237,7 +238,7 @@ install_files = ["requirements.txt"] # optional: the files install reads; commit
 known_failures = ["tests/test_dns.py::test_lookup: needs the network"]   # tests that fail or flake at the start, with the reason
 
 [env]                                # set for install and every command
-CITGM = "1"
+PYTHONDONTWRITEBYTECODE = "1"
 
 [commands]                           # what the repository's docs lead an agent to run; each runs offline in the check
 test = { command = "python -m pytest -q", timeout_sec = 600 }
@@ -248,11 +249,160 @@ A task built from a profile can record its digest as `[metadata.relai.coding].pr
 12 hex digits `repo_profile.py` writes to `work/profiles/<key>.json`); `check_task.py` then notes
 when the profile has changed since.
 
+For selected starts that share a profile, run
+`repo_profile.py <key> --commit <start1> --commit <start2> --jobs <workers>` while
+authors prepare the tasks. Include required standalone checks such as lint in
+`[commands]`. Match the tasks' offline limits with `--cpus` and `--memory-mb`.
+The checker resolves each distinct commit once, keeps the first install for replay
+and removes the extra images. The profile record holds the first result and lists
+the others under `starts`, keyed by commit.
+
+For a batch with a common ancestor, use `--shared-history` on
+both `repo_profile.py` and `scaffold.py` with the same starts. The first build
+clones the common history into a reusable image layer. Each checkout advances
+to its own start before install. With an image profile, `controls.py` can start
+from the saved checkout when both image identities, the base bundle and the
+Dockerfile prefix still match. It runs the task's own install and leak checks.
+Use `controls.py --fresh` to build from the task alone. `repo_profile.py <key> --clean`
+removes the saved images. For unrelated starts, omit the flag.
+
+Each task still builds independently. Its `environment/repo.bundle` holds the
+base and, when needed, `environment/start.bundle` advances it to the exact start.
+Both files count toward the frozen digest. The tools hard-link read-only bundles
+from `work/screening/<key>/history/` when possible. Replace a bundle instead of
+editing it in place. Copying a task may consume the full size of both files.
+You can delete the history cache between builds without breaking existing tasks.
+
+Review failures before grading. When the profile digest, commit, first command,
+user, workspace and limits match, `controls.py` can use the completed result within
+the task's timeout. Use `--fresh` for an independent run or if the task changes the
+runtime. Grading still runs on each distinct workspace.
+
 `records/eval/screening/<key>.json`, written by `screen.py`, holds each candidate's `id`, `ref`,
 `start` and `fix` commits, `tests` and `sources` (the files its change touches), `replays` (exit
 codes per tree), `cases` (a graded behavior, `determined_by`, `evidence`, `resolution`), `verdict`
 (`decision`, `reason`, `by`), `task` (the task `scaffold.py` wrote from it) and `state` (`inventoried`, `replayed`, `kept`, `reserved`,
 `dropped`), plus each scan's range and counts.
+
+### Candidate designs
+
+`screen.py <repo> design FILE` takes a JSON object keyed by candidate id. It replaces the
+`design` of each named candidate before scaffolding. Keep the input in scratch and redact
+it before recording. Selection and approval stay separate.
+
+```json
+{
+  "pr-12": {
+    "instruction": "Computing the mean of an empty list crashes. It should return zero.",
+    "request": "symptom",
+    "behavior": "The mean of an empty list is zero.",
+    "criterion": "Calling mean([]) returns zero without raising.",
+    "scope": ["calc.py", "tests/**"],
+    "evidence": "The issue specifies zero for an empty list.",
+    "notes": "Check that nonempty input still works."
+  }
+}
+```
+
+Supply `instruction`, `request` (`verbatim` or `symptom`) and `behavior`. Optional fields include
+the primary `criterion`, `scope` (allowed globs), `origin`, `public` (boolean), `kind`, `category`,
+`evidence` and author `notes`. The scaffold puts the design and recorded cases into the task.
+Edit the task directly after that. With `--like`, check copied fields for this start commit.
+Each `--reuse-control ID` copies a named control and its patch file from the example after
+checking that the patch applies. A control with `solve` applies after the new reference fix.
+
+### Preselected batches
+
+For a selected batch, give `scaffold.py` one JSON object per author and optionally one for
+shared fields. It combines [designs](#candidate-designs) and [prepared inputs](#prepared-task-inputs)
+by candidate id. Use only reviewed local inputs. After the applicable pre-build reviews,
+record who selected the tasks and why. Scoring approval remains separate.
+
+```sh
+python3 relai/bin/scaffold.py calc --batch common.json author.json \
+  --selection user "Selected in the build brief" \
+  --verifier "$skill/verifier" --judges-from relai/evaluators/judges.toml
+```
+
+For example, an author can supply this file when the approved shared setup supplies the
+common globs and probes. Use the actual revision from the checked repository.
+
+```json
+{
+  "pr-12": {
+    "start": "first-parent", "fix": "refs/heads/empty-mean",
+    "design": {
+      "request": "symptom", "instruction": "Return zero for the mean of an empty list.",
+      "behavior": "An empty mean is zero.", "criterion": "mean([]) returns zero.",
+      "evidence": "The issue specifies zero.", "notes": "Allow a guard or a safe divisor."
+    },
+    "hidden": {"grading/test_empty.py": "from calc import mean\n\ndef test_empty():\n    assert mean([]) == 0\n"},
+    "controls": [
+      {"id": "alternative", "edits": [["calc.py", "len(values)", "(len(values) or 1)"]], "expect": "full"}
+    ]
+  }
+}
+```
+
+For an existing candidate, omit both revisions or supply its recorded range. For a new
+candidate, give two revisions in the local screening repository. Use `first-parent` only
+when the whole fix is one commit or a merge against that parent. Each id and `$shared`
+can appear in only one file. `$shared.design` can supply `request`, `scope`, `kind`,
+`public` and `evidence`. Task evidence follows shared evidence. Each task needs its
+own `criterion`. To reconcile a conflicting test, a task can supply a reviewed
+`suite_command` with its reason in the evidence. Check that the original suite coverage
+remains. This leaves the agent's first command unchanged.
+
+The command records ranges, designs and keep decisions together before writing tasks.
+Resolve any earlier drop, reserve or unresolved fairness case with `screen.py`.
+After a partial build, retry just the missing tasks. Inspect and validate the results.
+
+### Prepared task inputs
+
+To avoid editing each scaffold and rebuilding its snapshot, supply reviewed inputs at creation.
+Pass `--inputs FILE` to `scaffold.py` with a scratch JSON object keyed by candidate id.
+Put common fields under `$shared`. Task fields override shared values, except that controls
+from both lists run. Supply an object for each candidate. Each field is optional.
+
+```json
+{
+  "$shared": {
+    "profile_checks": ["lint"],
+    "protected": [".github/**", "grading/**", "pytest.ini"],
+    "restore": ["tests/**"],
+    "new_files_ok": [],
+    "controls": [
+      {"id": "regression", "solve": true, "edits": [["calc.py", "return a + b", "return a - b"]], "expect": {"no-regressions": 0}},
+      {"id": "bad-style", "edits": [["calc.py", "a + b", "a+b"]], "hide": true, "expect": {"lint": 0}}
+    ]
+  },
+  "pr-12": {
+    "hidden": {"grading/test_mean.py": "from calc import mean\n\ndef test_empty():\n    assert mean([]) == 0\n"},
+    "controls": [
+      {"id": "alternative", "edits": [["calc.py", "return sum(values) / len(values)", "return sum(values) / (len(values) or 1)"]], "expect": "full"}
+    ]
+  }
+}
+```
+
+`hidden` replaces the upstream tests with a map of workspace paths to test text. The profile's
+replay command runs those files. Check the assertions and imports at the new paths. The three
+glob lists and optional `git_fixtures` replace the corresponding verifier settings before the snapshot. Keep allowed
+edits in the design's `scope`. Each control uses the normal control fields with `edits` instead
+of a patch. Each edit replaces one unique literal in a tracked UTF-8 file, in order, starting
+after the reference fix when `solve` is true. Use `"expect": "full"` for a control that must
+earn the maximum on every code check. Inspect and run the generated patches.
+
+With `--verifier`, `profile_checks` adds approved commands from the profile as exact code
+checks with the same ids and timeouts. For example, include `lint` only if the profile defines
+it and the team grades its result. Choose a failing edit that the configured tool detects.
+The profile's `test` command already supplies the suite. With `--like`, the example supplies
+the checks.
+
+For a first task or batch, `--judges-from TOML` with `--verifier DIR` imports only judge
+definitions and their rubrics. It looks beside the TOML in `tests/judges/`, then `judges/`,
+then `<judge-id>/rubric.md`. Check their applicability to the new tasks. With `--like`,
+judges already come from the example.
 
 ### An agent-neutral task with its own services
 

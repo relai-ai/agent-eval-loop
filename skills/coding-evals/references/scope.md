@@ -6,13 +6,13 @@
 outside the source repository, set up with the [start skill](../../start/SKILL.md). Neither is
 the default. Unless the request or `decisions.md` already settles it, present both at the scope
 checkpoint with their pros and cons, and recommend one from what you found (which repositories
-tasks come from, one bundle's size times the planned tasks, who owns the evals, whether the
+tasks come from, [estimated bundle storage](task-format.md), who owns the evals, whether the
 product repository is public):
 
 | | The source repository | A separate repository or outside folder |
 | --- | --- | --- |
 | **Pros** | One place: tasks sit beside the code and setups they test, and the team reviews them as usual. Nothing new to create or keep in sync. | Holds tasks from several repositories. Keeps product history, CI and daily coding agents free of hidden tests and reference fixes. Can be private or shared apart from the product. Can take new tasks from any point in history. |
-| **Cons** | Every task repeats the history up to its start, so the repository grows with each task. Hidden tests must be kept out of its test runs and CI. Tasks cannot start after `relai/` is committed, or they would carry earlier tasks' answers and bundles (`check_task.py` refuses such a bundle), so tasks from recent work need another place later. Task code is as visible as the product. | One more repository or folder to create, own and grant access to. Setups copied from the product repository must be kept in sync. Evals are less visible to the people working on the code. |
+| **Cons** | Each task adds history up to its start, though batches can share a base. Hidden tests must be kept out of its test runs and CI. Tasks cannot start after `relai/` is committed, or they would carry earlier tasks' answers and bundles (`check_task.py` refuses such a bundle), so tasks from recent work need another place later. Task code is as visible as the product. | One more repository or folder to create, own and grant access to. Setups copied from the product repository must be kept in sync. Evals are less visible to the people working on the code. |
 
 Make a separate repository private when tasks hold private code. Each task carries the history up
 to its start ([task-format](task-format.md), step 2). It needs no

@@ -445,17 +445,22 @@ class Repository:
                 return
             bundle = task / "environment" / "repo.bundle"
             if bundle.is_file():
-                source = [str(bundle.resolve()), f"+refs/heads/*:refs/relai/{task.name}/*"]
+                increment = bundle.with_name("start.bundle")
+                inputs = [bundle, increment] if increment.is_file() else [bundle]
+                sources = [(str(path.resolve()), f"+refs/heads/*:refs/relai/{task.name}/*") for path in inputs]
             else:
                 url = ((evals_config(relai_dir).get("coding_evals") or {}).get("repos") or {}).get(coding.get("repo"))
                 if not isinstance(url, str) or not url:
                     raise ValueError("the repository input needs environment/repo.bundle or the task's repository "
                                      "URL in [coding_evals].repos")
-                source = [url, start]
-            fetched = subprocess.run(["git", f"--git-dir={self.git_dir}", "fetch", "--no-tags", "-q", *source],
-                                     capture_output=True, text=True, env=shared, timeout=1800)
-            if fetched.returncode != 0 or subprocess.run(have, capture_output=True, env=shared).returncode != 0:
-                raise ValueError(f"could not fetch the start commit {start[:10]}: {fetched.stderr.strip()[:300]}")
+                sources = [(url, start)]
+            for source in sources:
+                fetched = subprocess.run(["git", f"--git-dir={self.git_dir}", "fetch", "--no-tags", "-q", *source],
+                                         capture_output=True, text=True, env=shared, timeout=1800)
+                if fetched.returncode != 0:
+                    raise ValueError(f"could not fetch the start commit {start[:10]}: {fetched.stderr.strip()[:300]}")
+            if subprocess.run(have, capture_output=True, env=shared).returncode != 0:
+                raise ValueError(f"could not fetch the start commit {start[:10]}")
             subprocess.run(["git", f"--git-dir={self.git_dir}", "update-ref", f"refs/relai/start/{start}", start],
                            capture_output=True, env=shared)
 

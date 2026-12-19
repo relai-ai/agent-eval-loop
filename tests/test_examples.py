@@ -416,6 +416,19 @@ class JudgeTest(unittest.TestCase):
         self.assertIn("cache_control", json.dumps(calls[-1]["messages"][-1]))
         self.assertTrue((self.repo.relai / "work/judge-repos" / f"{self.task.name}.git").is_dir())
 
+    def test_repository_input_fetches_the_increment_after_the_base(self):
+        trial = self.coding_trial(self.PATCH)
+        src = self.repo.root / "src"
+        env = self.task / "environment"
+        subprocess.run(["git", "bundle", "create", str(env / "start.bundle"), "main", "^start-only"],
+                       cwd=src, check=True)
+        tip = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src, text=True).strip()
+        toml = self.task / "task.toml"
+        toml.write_text(toml.read_text().split("start_commit =")[0] + f'start_commit = "{tip}"\n')
+        result, results, _ = self.explore_results(trial, [self.step("list_dir"), self.step("done")])
+        self.assertEqual(result["score"], 0.0, result)
+        self.assertIn("later.py", results[0])
+
     def test_tasks_of_one_repository_share_one_cache_and_need_no_bundle_after_the_first_fetch(self):
         trial = self.coding_trial(self.PATCH)
         toml = self.task / "task.toml"

@@ -368,13 +368,19 @@ def dir_digest(root: Path, exclude_names: set[str] = frozenset({"README.md"})) -
         if rel in exclude_names:
             continue
         digest.update(rel.encode() + b"\0")
-        digest.update(path.read_bytes() if not path.is_symlink() else os.readlink(path).encode())
+        if path.is_symlink():
+            digest.update(os.readlink(path).encode())
+        else:
+            with path.open("rb") as handle:
+                while chunk := handle.read(1024 * 1024):
+                    digest.update(chunk)
         digest.update(b"\0")
     return digest.hexdigest()
 
 
 def file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def frozen_state(relai_dir: Path) -> dict:

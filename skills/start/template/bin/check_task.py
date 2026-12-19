@@ -18,7 +18,8 @@ directive) is a warning, and an error with --cloud: Modal's image builder reject
 tests/: it warns when the digests differ and lists the files that differ from relai/KEY.
 
 A coding task's controls/controls.json is checked as controls.py reads it, and a task with no-regressions but no
-control that makes it fail gets a warning.
+control that makes it fail gets a warning. --review shows the revision and current local controls.
+--like TASK adds a comparison of setup inputs against a task from the same repository.
 
 Static checks always run, including Harbor's own task loading (through `uv`; --no-harbor skips
 it). --verifier also builds the task's verifier and runs tests/test.sh, as Harbor would, on a
@@ -66,12 +67,13 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _history import apply_increment
 from _common import (
     ENV_EXAMPLE_NAMES, HARBOR_PYTHON, JUNK_DIRS, Report, declared_evaluators, dir_digest,
     evals_config, relai_root, expand_globs, file_sha256, frozen_state, load_toml, normalized, repo_root,
     scan_secrets, secret_values, test_key, walk_files, runner_settings, pass_mark, harbor_version,
     evaluator_criteria, glob_regex, judge_input_error, load_controls, on_level, profile_digest, score_levels,
-    scoring_marks,
+    scoring_marks, controls_record, load_json, REPO_KEY_RE,
 )
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
@@ -375,15 +377,17 @@ def nested_eval_state(clone: Path, head: str) -> tuple[list[str], list[str]]:
     return eval_dirs, [p for p in paths if p.endswith(".bundle")]
 
 
-def bundle_contents(bundle: Path, commits: list[str]) -> tuple[list[str], list[str], list[str], list[str]]:
+def bundle_contents(bundle: Path, commits: list[str], fixtures: dict | None = None, increment: Path | None = None
+                    ) -> tuple[list[str], list[str], list[str], list[str]]:
     """(present, heads, eval dirs, bundles): which of these commits a clone of the bundle contains, its heads,
     and any RELAI state or git bundles in the heads' trees."""
     cache_file = bundle_cache_path()
     cache_key = None
     try:
-        with bundle.open("rb") as handle:
-            digest = hashlib.file_digest(handle, "sha256").hexdigest()
-        cache_key = f"{digest}:{','.join(commits)}"
+        identity = file_sha256(bundle) + ("+" + file_sha256(increment) if increment else "")
+        cache_key = f"{identity}:{','.join(commits)}"
+        if fixtures:
+            cache_key += ":" + hashlib.sha256(json.dumps(fixtures, sort_keys=True).encode()).hexdigest()
         cached = read_bundle_cache(cache_file).get(cache_key)
         if isinstance(cached, list) and len(cached) == 4:
             return cached[0], cached[1], cached[2], cached[3]
@@ -396,6 +400,16 @@ def bundle_contents(bundle: Path, commits: list[str]) -> tuple[list[str], list[s
         ran = subprocess.run(["git", "clone", "-q", "--mirror", str(bundle), str(clone)], capture_output=True, text=True)
         if ran.returncode:
             raise ValueError(f"cannot clone the bundle: {ran.stderr.strip()[-300:]}")
+        if increment:
+            try:
+                heads = [apply_increment(clone, increment.resolve())]
+            except RuntimeError as exc:
+                raise ValueError(f"cannot apply start.bundle: {exc}") from exc
+        for path, entry in (fixtures or {}).items():
+            data = subprocess.run(["git", "-C", str(clone), "cat-file", "blob", f"{entry['start']}:{path}"],
+                                  capture_output=True)
+            if data.returncode or hashlib.sha256(data.stdout).hexdigest() != entry["sha256"]:
+                raise ValueError(f"Git fixture {path} is missing or differs from the manifest")
         present = [c for c in commits if subprocess.run(
             ["git", "-C", str(clone), "cat-file", "-e", f"{c}^{{commit}}"], capture_output=True).returncode == 0]
         eval_dirs, bundles = [], []
@@ -546,6 +560,119 @@ def check_services(task: Path, config: dict, relai_dir: Path, report: Report, na
                                      "the agent could read the mock data and journals")
 
 
+def shared_inputs(task: Path, config: dict) -> dict:
+    """Comparable setup fields, leaving task-specific code, tests and history for direct review."""
+    meta = config["metadata"]["relai"]
+    coding = meta["coding"]
+    params = load_json(task / "tests" / "params.json")
+    controls, problems = load_controls(task)
+    if problems:
+        raise ValueError("; ".join(problems))
+    fields = {k: v for k, v in config.items() if k not in ("metadata", "task")}
+    fields.update({f"relai.{k}": v for k, v in meta.items() if k not in ("id", "behavior", "coding", "evaluators")})
+    fields.update({f"coding.{k}": v for k, v in coding.items() if k in ("repo", "workspace", "primary", "profile")})
+    fields.update({f"evaluator.{ev['id']}": ev for ev in declared_evaluators(config)})
+    fields.update({f"params.{k}": v for k, v in params.items()
+                   if k not in ("start_commit", "hidden_tests", "protected_manifest")})
+    fields["first_command"] = controls.get("first_command")
+    for path in walk_files(task / "tests", JUNK_DIRS | {"hidden", "protected"}):
+        if path != task / "tests" / "params.json":
+            if path.is_symlink():
+                raise ValueError(f"inspect linked file {path} separately")
+            fields[str(path.relative_to(task))] = file_sha256(path)
+    return fields
+
+
+def review_snapshot(task: Path, coding: dict, relai_dir: Path, report: Report) -> None:
+    """Compare the protected and restored snapshot with the cached start tree without fetching."""
+    repo, start = coding["repo"], coding["start_commit"]
+    if not REPO_KEY_RE.fullmatch(repo) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", start):
+        report.note("Snapshot comparison needs a repository key and a full start commit")
+        return
+    cache = relai_dir / "work" / "screening" / repo / "repo.git"
+    if not (cache / "HEAD").is_file():
+        report.note("No local screening repository for the snapshot comparison")
+        return
+    tree = subprocess.run(["git", "--no-replace-objects", "--git-dir", str(cache), "ls-tree", "-rz", "--full-tree", start],
+                          capture_output=True)
+    if tree.returncode:
+        report.warn("Cannot read the start tree for the snapshot comparison")
+        return
+    params = load_json(task / "tests" / "params.json")
+    manifest = params["protected_manifest"]
+    patterns = [glob_regex(g) for key in ("protected", "restore") for g in params.get(key) or []]
+    remaining = set(manifest)
+    differences = []
+    for entry in tree.stdout.split(b"\0"):
+        if not entry:
+            continue
+        info, path = entry.decode("utf-8", "surrogateescape").split("\t", 1)
+        mode, kind, oid = info.split()
+        if kind != "blob" or not any(pattern.match(path) for pattern in patterns):
+            continue
+        remaining.discard(path)
+        saved = manifest.get(path, {})
+        if saved.get("mode") != mode:
+            differences.append(path)
+            continue
+        if path in params.get("git_fixtures", []):
+            blob = subprocess.run(["git", "--no-replace-objects", "--git-dir", str(cache), "cat-file", "blob", oid],
+                                  capture_output=True)
+            if blob.returncode or hashlib.sha256(blob.stdout).hexdigest() != saved.get("sha256"):
+                differences.append(path)
+            continue
+        data = (saved["target"].encode("utf-8", "surrogateescape") if mode == "120000"
+                else (task / "tests" / "protected" / path).read_bytes())
+        digest = hashlib.sha256() if len(oid) == 64 else hashlib.sha1(usedforsecurity=False)
+        digest.update(f"blob {len(data)}\0".encode())
+        digest.update(data)
+        if digest.hexdigest() != oid:
+            differences.append(path)
+    if differences or remaining:
+        report.warn("Snapshot differs from the start tree: " + ", ".join(sorted(differences + list(remaining))))
+    else:
+        report.note(f"Snapshot matches all {len(manifest)} files selected by the protected and restore globs at {start[:12]}")
+
+
+def review_evidence(task: Path, config: dict, relai_dir: Path, like: Path | None, report: Report) -> None:
+    """Show reviewers which setup inputs match and what the local controls actually measured."""
+    from controls import plan
+    from freeze import controls_problem
+
+    key = test_key(task, relai_dir)
+    digest = dir_digest(task)
+    report.note(f"Review revision {digest} (check README.md separately)")
+    review_snapshot(task, config["metadata"]["relai"]["coding"], relai_dir, report)
+    if like:
+        reference = load_toml(like / "task.toml")
+        base = shared_inputs(like, reference)
+        current = shared_inputs(task, config)
+        if base["coding.repo"] != current["coding.repo"]:
+            raise ValueError("--like task belongs to a different repository")
+        report.note(f"Example {like.name} revision {dir_digest(like)}")
+        same = sorted(k for k in base.keys() & current.keys() if base[k] == current[k])
+        changed = sorted((base.keys() | current.keys()) - set(same))
+        report.note("Matching setup inputs: " + ", ".join(same))
+        report.note("Changed, added or removed setup inputs: " + (", ".join(changed) or "none"))
+    path = controls_record(relai_dir, key)
+    if not path.exists():
+        report.note("No local validation record yet")
+        return
+    problem = controls_problem(task, relai_dir, key, digest, [])
+    if problem:
+        report.note(f"Local validation incomplete: {problem}")
+        return
+    results = load_json(path)["controls"]
+    _, planned = plan(task)
+    if sorted(c["id"] for c in results) != sorted(c["id"] for c in planned):
+        report.warn("local controls record does not cover exactly the planned controls")
+        return
+    for result in results:
+        evidence = result.get("scores") or result["detail"]
+        reuse = " (reused)" if result.get("reused") else ""
+        report.note(f"{result['id']}{reuse}: {evidence} in {result['seconds']} s")
+
+
 def check_coding(task: Path, config: dict, relai_dir: Path, report: Report) -> None:
     """An agent-neutral coding task: any coding agent can run it, and nothing it can see gives the answer away."""
     meta = config.get("metadata", {}).get("relai", {}) or {}
@@ -562,6 +689,14 @@ def check_coding(task: Path, config: dict, relai_dir: Path, report: Report) -> N
         report.error("[metadata.relai.coding].fix_commit must be the commit id of the real fix, which the workspace "
                      "must not contain; only a task written from scratch (source = \"written\") has none")
     ids = {ev.get("id") for ev in declared_evaluators(config)}
+    instruction = task / "instruction.md"
+    if instruction.is_file() and instruction.read_text(errors="ignore").strip() == "TODO: the developer's request.":
+        report.error("replace the scaffold instruction in instruction.md")
+    if config["metadata"]["relai"].get("behavior") == "TODO":
+        report.error("replace the scaffold behavior in task.toml")
+    for ev in declared_evaluators(config):
+        if ev.get("criterion") == "TODO":
+            report.error(f"replace the scaffold criterion for {ev.get('id')} in task.toml")
     controls, problems = load_controls(task)
     for problem in problems:
         report.error(problem)
@@ -665,7 +800,26 @@ def check_coding(task: Path, config: dict, relai_dir: Path, report: Report) -> N
     if params and not params.get("protected_manifest"):
         report.error("tests/params.json has no protected_manifest: run `python3 tests/coding_checks.py protect` "
                      "(see its docstring)")
-    for rel, entry in (params.get("protected_manifest") or {}).items():
+    fixtures = {}
+    names = params.get("git_fixtures", [])
+    manifest = params.get("protected_manifest") or {}
+    if not isinstance(names, list) or any(not isinstance(path, str) or path not in manifest for path in names):
+        report.error("git_fixtures must list files in protected_manifest")
+    elif names:
+        if not shutil.which("git") or not any(env_dir.glob("*.bundle")):
+            report.error("checking git_fixtures requires git and a start bundle")
+        for path in names:
+            entry = manifest[path]
+            if (not isinstance(entry, dict) or entry.get("mode") not in ("100644", "100755")
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("sha256")))
+                    or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", str(start))
+                    or not path or "\0" in path or Path(path).is_absolute() or ".." in Path(path).parts):
+                report.error(f"invalid Git fixture {path!r} or start commit")
+            else:
+                fixtures[path] = {"start": start, "sha256": entry["sha256"]}
+    for rel, entry in manifest.items():
+        if rel in fixtures:
+            continue
         if isinstance(entry, dict) and entry.get("mode") != "120000":
             saved = tests_dir / "protected" / rel
             if not saved.is_file() or file_sha256(saved) != entry.get("sha256"):
@@ -717,12 +871,19 @@ def check_coding(task: Path, config: dict, relai_dir: Path, report: Report) -> N
     if isinstance(recorded, str) and current and recorded != current:
         report.note(f"relai/repos/{coding.get('repo')}/ changed since this task was built from it (profile "
                     f"{recorded}, now {current}): check whether the change applies to this task")
+    increment = env_dir / "start.bundle"
+    paired = increment.is_file() and (env_dir / "repo.bundle").is_file()
+    if paired and not shutil.which("git"):
+        report.error("checking a shared bundle and increment requires git")
     for bundle in sorted(env_dir.glob("*.bundle")) if env_dir.is_dir() else []:
+        if paired and bundle == increment:
+            continue
+        delta = increment if paired and bundle.name == "repo.bundle" else None
         if not shutil.which("git"):
             report.note(f"git is not on PATH, so {bundle.name} was not checked for the fix commit")
             continue
         try:
-            present, heads, eval_dirs, nested = bundle_contents(bundle, [fix] if fix else [])
+            present, heads, eval_dirs, nested = bundle_contents(bundle, [fix] if fix else [], fixtures, delta)
         except ValueError as exc:
             report.error(f"{bundle.name}: {exc}")
             continue
@@ -733,7 +894,9 @@ def check_coding(task: Path, config: dict, relai_dir: Path, report: Report) -> N
         elif nested:
             report.note(f"{bundle.name}'s start commit holds git bundles ({', '.join(nested[:3])}): each task "
                         "built later carries them again; check they are not other tasks' history")
-        if bundle.stat().st_size > BUNDLE_NOTE_BYTES:
+        if delta:
+            report.note(f"shared base {bundle.name} plus {delta.name} reconstructs {heads[0][:12]}")
+        elif bundle.stat().st_size > BUNDLE_NOTE_BYTES:
             report.note(f"{bundle.name} is {bundle.stat().st_size // (1024 * 1024)} MB and every task from this "
                         "repository carries a similar copy; see the coding-evals skill on where tasks live")
         if present:
@@ -1473,6 +1636,8 @@ def main() -> int:
                         help="with --results, require an evaluator error instead of a score (repeatable)")
     parser.add_argument("--no-harbor", action="store_true", help="skip Harbor's own task loading")
     parser.add_argument("--cloud", action="store_true", help="also check portability to the bundled hosted Harbor builder")
+    parser.add_argument("--review", action="store_true", help="show coding task revision and local control scores")
+    parser.add_argument("--like", type=Path, help="also compare setup inputs with this example (implies --review)")
     parser.add_argument("--frozen", metavar="KEY", help="compare one task folder (a repair copy outside tests/, say) "
                                                          "with the frozen test KEY (tests/<id>) instead of its own path")
     parser.add_argument("--relai-dir", help="the relai/ directory (default: inferred)")
@@ -1480,6 +1645,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.expect_error and not args.results:
         parser.error("--expect-error requires --results")
+    if args.results and (args.like or args.review):
+        parser.error("--results cannot be combined with --like or --review")
     if args.results:
         if len(args.tasks) != 1 or args.verifier or args.fixture or args.cloud:
             parser.error("--results requires exactly one task and cannot be combined with --verifier, --fixture or --cloud")
@@ -1531,6 +1698,11 @@ def main() -> int:
     for task in tasks:
         report = Report()
         config = check_static(task, relai_dir, report, native, cloud=args.cloud, frozen_key=args.frozen)
+        if (args.review or args.like) and config and not report.errors:
+            try:
+                review_evidence(task, config, relai_dir, args.like, report)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                report.error(f"cannot prepare coding task review: {exc}")
         if loaded.get(str(task)):
             report.error(f"Harbor cannot load it: {loaded[str(task)]}")
         elif not args.no_harbor and not native and (not loaded or HARBOR_SKIPPED in loaded):
