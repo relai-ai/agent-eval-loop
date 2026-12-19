@@ -62,7 +62,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (
     declared_evaluators, dir_digest, evals_config, relai_root, frozen_state, load_json, load_toml, normalized,
     criteria_score, evaluator_criteria, on_level, pass_mark, resolve_task_dir, score_levels, scoring_marks,
-    setup_run, test_key,
+    setup_run, test_key, trial_trajectory, load_trajectory,
 )
 
 DEFINITIONS_UNAVAILABLE = "original evaluator definitions are unavailable"
@@ -262,10 +262,10 @@ def trial_record(trial_dir: Path, result: dict, relai_dir: Path) -> dict:
     warnings = []
     if result.get("runner") == "native" and not result.get("runner_id"):
         warnings.append("native runner_id is missing; runner identity was inferred")
-    trajectory = trial_dir / "agent" / "trajectory.json"
+    trajectory = trial_trajectory(trial_dir)
     if trajectory.is_file():
         try:
-            document = load_json(trajectory)
+            document = load_trajectory(trajectory)
             if not isinstance(document, dict):
                 warnings.append("trajectory JSON is not an object")
         except (OSError, ValueError) as exc:
@@ -305,7 +305,7 @@ def trial_record(trial_dir: Path, result: dict, relai_dir: Path) -> dict:
     if exception and tokens and not any(tokens):
         crashed = True
         base["missing"] = "the agent recorded an exception and made no model calls, so its verifier scores are not counted"
-    has_trajectory = (trial_dir / "agent" / "trajectory.json").is_file()
+    has_trajectory = trajectory.is_file()
     outcomes = {}
     for ev in evaluators:
         ev_id, low, high = ev.get("id"), ev.get("min_score", 0.0), ev.get("max_score", 1.0)

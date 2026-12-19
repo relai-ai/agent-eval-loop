@@ -84,6 +84,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (
     declared_evaluators, evals_config, relai_root, load_json, load_toml, redact, redaction_values,
     criteria_score, evaluator_criteria, judge_input_error, on_level, resolve_task_dir, score_levels, secret_values,
+    trial_trajectory, load_trajectory,
 )
 
 SYSTEM = """You grade one recorded run of an AI agent against a rubric. You get the inputs the rubric needs,
@@ -351,6 +352,11 @@ def judge_inputs(ev: dict, task: Path, trial_dir: Path | None, trajectory: dict 
                 raise ValueError("no ATIF trajectory for this trial (the agent's runs are not recorded in ATIF), so "
                                  "this judge cannot score it")
             text, label = json.dumps(trajectory, indent=1), "Trajectory"
+            if not isinstance(trajectory, dict):
+                raise ValueError("expected a trajectory object")
+            if str(trajectory.get("schema_version")).startswith("ATIF-v2."):
+                label = ("ATIF v2 trajectory. Read messages in content and tool results in actions[].output. "
+                         "Subtrajectories have their own turns")
             parts.append(f"{label}:\n{redact(text, secrets)}")
             continue
         elif name == "instruction":
@@ -885,13 +891,17 @@ def main() -> int:
                   f"the directory Harbor ran in, or name the folder holding it with --tasks-dir")
             unresolved += 1
             continue
-        trajectory_path = trial_dir / "agent" / "trajectory.json"
+        trajectory_path = trial_trajectory(trial_dir)
         crashed = result.get("exception_info") and result.get("verifier_result") is None
         toml = load_toml(task / "task.toml")
         neutral = bool((toml.get("metadata", {}).get("relai", {}) or {}).get("agent_neutral"))
         if crashed or (not trajectory_path.is_file() and not neutral):
             continue
-        trajectory = load_json(trajectory_path) if trajectory_path.is_file() else None
+        try:
+            trajectory = load_trajectory(trajectory_path) if trajectory_path.is_file() else None
+        except (OSError, ValueError) as exc:
+            print(f"{trial_dir.name}: cannot read {trajectory_path.name} ({type(exc).__name__})")
+            trajectory = None
         for ev, (name, member) in [(ev, m) for ev in declared_evaluators(toml) if ev.get("type") == "judge"
                                    for m in members]:
             if name is not None and (trial_dir, ev["id"]) not in panel_keys:

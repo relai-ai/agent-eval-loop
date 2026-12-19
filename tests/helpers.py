@@ -61,7 +61,8 @@ out.joinpath("feedback.json").write_text(json.dumps({"looks-up-order": "replied"
 """
 
 
-HARBOR_TEST_VERSION = "0.25.0"
+HARBOR_TEST_VERSION = "0.30.0"
+ATIF_V2 = Path(__file__).parent / "fixtures/trajectory.atif.jsonl"
 
 
 def container_engine() -> bool:

@@ -18,7 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from helpers import EXAMPLES, TEMPLATE, Repo, harbor_trial, trajectory
+from helpers import ATIF_V2, EXAMPLES, TEMPLATE, Repo, harbor_trial, trajectory
 
 
 def load(name: str):
@@ -88,6 +88,7 @@ class HarborAgentTest(unittest.TestCase):
     def load_agent(self):
         stubs = {"harbor": SimpleNamespace(), "harbor.agents": SimpleNamespace(),
                  "harbor.agents.base": SimpleNamespace(BaseAgent=object),
+                 "harbor.agents.capabilities": SimpleNamespace(AgentCapabilities=SimpleNamespace),
                  "harbor.environments": SimpleNamespace(),
                  "harbor.environments.base": SimpleNamespace(BaseEnvironment=object),
                  "harbor.models": SimpleNamespace(), "harbor.models.agent": SimpleNamespace(),
@@ -97,6 +98,9 @@ class HarborAgentTest(unittest.TestCase):
         agent = module.EvalsAgent()
         agent.logs_dir = Path(tempfile.mkdtemp(prefix="relai-harbor-agent-"))
         return agent
+
+    def test_agent_declares_its_atif_recorder(self):
+        self.assertTrue(self.load_agent().capabilities.atif)
 
     def test_usage_is_recorded_after_run_from_the_downloaded_trajectory(self):
         agent = self.load_agent()
@@ -209,6 +213,23 @@ class JudgeTest(unittest.TestCase):
         self.assertIn("pending", combine({**got, "b": {"error": "x", "refused": True}, "c": {"error": "x", "refused": True}}))
         added = {**ev, "criteria": ["tests-and-ci", "scope", "codebase-fit"]}
         self.assertIn("pending", combine(got, added), "a member judged before a criterion was added is stale")
+
+    def test_v2_only_trial_is_judged_and_scored(self):
+        job = self.repo.relai / "work/runs/synthetic"
+        trial = harbor_trial(job, "t1", self.task, {"looks-up-order": 1}, with_trajectory=False,
+                             feedback={"looks-up-order": "found"})
+        shutil.copy(ATIF_V2, trial / "agent")
+        with patch.object(self.judge, "judge_one", return_value={"score": 1, "feedback": "ok"}) as judge:
+            status, out = self.run_judge()
+            self.assertEqual(status, 0, out)
+            doc = judge.call_args.args[4]
+            self.assertEqual(len(doc["steps"]), 2)
+            self.assertIn("Shipped", self.judge.judge_inputs(self.ev, self.task, trial, doc, {}))
+        result = self.repo.run("summarize.py", str(job))
+        self.assertIn("SCORED", result.stdout)
+        self.assertNotIn("NOT SCORED", result.stdout)
+        (trial / "agent/trajectory.json").write_text("{}")
+        self.assertEqual(self.judge.trial_trajectory(trial).name, "trajectory.json")
 
     def test_a_panel_judges_each_member_once_and_writes_the_combined_result(self):
         self.repo.write("relai/relai.toml", '[judge]\nmodel = "base"\n[judge.panel.low]\nmodel = "m-low"\n'

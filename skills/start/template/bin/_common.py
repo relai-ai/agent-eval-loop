@@ -174,6 +174,57 @@ def load_json(path: Path):
         return json.load(handle)
 
 
+def trial_trajectory(trial_dir: Path) -> Path:
+    legacy = trial_dir / "agent" / "trajectory.json"
+    return legacy if legacy.is_file() else legacy.with_name("trajectory.atif.jsonl")
+
+
+def load_trajectory(path: Path) -> dict:
+    """Group consolidated ATIF v2 records by trajectory, keeping child turns separate."""
+    if path.suffix != ".jsonl":
+        return load_json(path)
+    with path.open(encoding="utf-8") as stream:
+        records = (json.loads(line) for line in stream if line.strip())
+        header = next(records, None)
+        meta = header.get("meta") if isinstance(header, dict) and header.get("type") == "meta" else None
+        if not (isinstance(meta, dict) and meta.get("document_type") == "trajectories"
+                and str(meta.get("schema_version")).startswith("ATIF-v2.")):
+            raise ValueError("expected consolidated ATIF v2 trajectories, use trajectory.atif.jsonl")
+        trajectories = {}
+        for record in records:
+            if not isinstance(record, dict):
+                raise ValueError("expected an ATIF record object")
+            kind = record.get("type")
+            if kind in ("session", "extension"):
+                continue
+            tid = record.get("trajectory_id")
+            if not isinstance(tid, str) or not tid:
+                raise ValueError("missing trajectory_id")
+            if kind == "trajectory" and isinstance(record.get("trajectory"), dict) and tid not in trajectories:
+                trajectories[tid] = {**record["trajectory"], "trajectory_id": tid, "steps": []}
+            elif kind == "step" and isinstance(record.get("step"), dict) and tid in trajectories:
+                step = record["step"]
+                if not isinstance(step.get("actions", []), list) or not isinstance(step.get("content", []), list):
+                    raise ValueError("expected arrays for step actions and content")
+                trajectories[tid]["steps"].append(step)
+            else:
+                raise ValueError(f"unexpected {kind!r} record for trajectory {tid!r}")
+    roots = [t for t in trajectories.values() if not t.get("parent_trajectory_id")]
+    if len(roots) != 1:
+        raise ValueError(f"expected one root trajectory, found {len(roots)}")
+    root = roots[0]
+    if not root["steps"]:
+        raise ValueError("empty root trajectory")
+    for tid, item in trajectories.items():
+        if item.get("step_count", len(item["steps"])) != len(item["steps"]):
+            raise ValueError(f"step_count mismatch for {tid}")
+        parent = item.get("parent_trajectory_id")
+        if item is not root and (not isinstance(parent, str) or parent not in trajectories):
+            raise ValueError("missing parent trajectory")
+    return {**root, "schema_version": meta["schema_version"],
+            "subtrajectories": [t for t in trajectories.values() if t is not root]}
+
+
 def evals_config(relai_dir: Path) -> dict:
     path = relai_dir / "relai.toml"
     return load_toml(path) if path.exists() else {}
