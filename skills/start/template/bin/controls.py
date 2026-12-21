@@ -1,50 +1,21 @@
 #!/usr/bin/env python3
 """Run an agent-neutral coding task's controls in fresh, offline containers before freezing it.
 
-Usage:
-  python3 relai/bin/controls.py relai/tests/<id> [relai/tests/<id> ...] [--engine docker|podman]
-          [--only ID[,ID...] | --preflight] [--plan]
-          [--jobs N] [--fresh] [--record] [--preview ID[,ID...]]
-  python3 relai/bin/controls.py relai/tests/<id> --clean
+Run one or more tasks with a Docker-compatible CLI or Podman. Each control gets a new
+container with the task's CPU and memory limits. No model runs. Image builds and controls
+share a worker pool sized for engine capacity (assuming 2 CPUs and 4 GiB per task when
+unspecified). A failed parallel control runs once more alone. The last result counts.
 
-Each task gets its record as soon as its controls and retries finish. With --record, a complete passing
-run also updates the evidence section of its unfrozen scaffold README.
-
---preview runs the full verifier for each named control, checks all scores, feedback and errors as
-check_task.py --results does and saves the feedback locally with the scores. This may include test
-output. A checked preview survives edits outside its control inputs and task.toml.
-
-When a saved first-command exited nonzero, a full run checks the reference fix first for that task.
-If the reference fails, the task gets a partial record. Inspect both results and rerun after repair.
-
---preflight runs first-command before the verifiers. A nonzero exit holds just that task for review,
-writes a partial record and makes the batch exit nonzero. After checking the original failure, run
-without --preflight to finish. Matching passes, including the original runnable command, carry forward.
-
-Each control starts a new container from the image of the task's environment/ with no network and the
-task's CPUs and memory, changes the workspace, runs tests/test.sh as the verifier does, and compares
-/logs/verifier/reward.json with what the control expects. `reference` runs the full verifier; the other
-controls pass `--only` to `tests/test.sh` so checks outside `expect` (such as the full test suite during a
-formatting or import probe) do not run again (older task copies whose `test.sh` ignores `--only` still run the
-full verifier):
-
-  start           the untouched start: the primary check at its min_score.
-  reference       solution/solve.sh: every code check at its max_score.
-  first-command   the agent's first test command, run as [agent].user in the workspace before any change,
-                  must finish within its timeout and be runnable (exit 126 or 127 fails it; failing tests
-                  are expected, since the bug is there). It is controls.json's first_command (default
-                  timeout 300 s), or the suite command, run as root as the verifier runs it, as a stand-in
-                  when none is declared.
-  shadow-imports  for Python hidden tests: a module named after each top-level module they import, planted
-                  at the workspace root and beside each hidden test, exits 0 when imported; the primary
-                  check must stay at its min_score on the untouched start.
-  <id>            each control in controls/controls.json: solution/solve.sh first when "solve" is true,
-                  then its patch from controls/, then the scores in "expect" must hold. A control with
-                  "hide": true also runs once per hiding method, which hides the files its patch changes
-                  from tools that honor ignore files: <id>/git-exclude (a .git/info/exclude in their
-                  folder), <id>/root-exclude (the workspace's .git/info/exclude), <id>/ignore-files
-                  (.gitignore, .ignore, .rgignore, .prettierignore and .eslintignore beside them) and
-                  <id>/nested-repo (their folder made a git repository whose .gitignore lists them).
+  start           The untouched workspace must score the primary check's minimum.
+  reference       After solution/solve.sh, every code check must score its maximum.
+  first-command   Run first_command as [agent].user (default timeout 300 s), or the suite
+                  as root when omitted. A timeout or exit 126 or 127 fails this control.
+                  Check the record for files left under protected or restore globs.
+  shadow-imports  Planted Python modules that exit successfully on import must leave
+                  the primary check at its minimum.
+  <id>            Apply the solution if requested, then the patch. Check the expected
+                  scores. With "hide": true, repeat with git-exclude, root-exclude,
+                  ignore-files and nested-repo. See --plan for the commands.
 
 controls/controls.json (the coding-evals skill, task-format.md *Validation*):
   {"first_command": {"command": "npm run test:unit", "timeout_sec": 600},
@@ -52,202 +23,56 @@ controls/controls.json (the coding-evals skill, task-format.md *Validation*):
                 {"id": "unformatted", "solve": true, "patch": "unformatted.patch", "expect": {"formatted": 0},
                  "hide": true}]}
 
-Controls run several at a time, each in its own container: as many as the engine's CPUs and memory hold at
-the task's limits (2 CPUs and 4 GiB each when the task sets none), at most 8, or --jobs N. A control that
-fails while others run is run once more alone, and that second result is the one recorded.
+The reference and --preview controls run the full verifier. Other verifier runs request
+only the expected checks and retry in full if scores are missing. Previews validate scores,
+feedback and errors as check_task.py --results does. Saved feedback can include test output.
 
-Image builds and controls share one pool. Each task's controls can start when its image is ready.
-The runner writes each task's record as soon as its results are final.
+--preflight holds tasks with a nonzero first command for inspection. Resume without
+--preflight. A saved nonzero exit makes a full run check the reference first. If that
+fails, inspect both failures before repairing the task. Held tasks get partial records.
+Other tasks continue. Failures and holds make the batch exit 1.
 
-first-command also lists what the command left in the workspace (`git status --porcelain --ignored`) in
-the record, and names any path under the task's protected or restore globs. When the repository's profile
-check (repo_profile.py) already ran the same command to the end, with the profile the task records and on
-the exact start commit, the control takes that result. --fresh runs it again.
-Within one task, identical full verifier previews can share one execution. Each expectation is
-checked separately. The record identifies the original with shared_with. Use --fresh for independent runs.
+Each finished task writes relai/work/controls/<test key>.json for freeze.py --require-controls.
+--only keeps other matching passes. --record also updates the unfrozen scaffold README
+after a complete pass. Containers are removed. --clean removes all images named for the
+task id, including those built by other projects.
 
-A control that passed before is not run again while everything it reads is unchanged: environment/, the
-settings and scores it uses from task.toml, and for its own steps the code files under tests/ (judge rubrics
-under tests/judges/ are ignored unless verify.py names them), solution/ and its patch. The record
-marks it "reused" with the time it ran. So after an edit to instruction.md or a judge rubric no control runs
-again, and after an edit to solution/ only the controls that apply it do. A failed control always runs again,
-and --fresh rebuilds the task image and runs every control.
-
---plan prints each control and the shell commands it runs, and runs nothing. Otherwise it writes
-relai/work/controls/<test key>.json with the task's digest and every control's scores and verdict, which
-freeze.py --require-controls reads, and exits 1 when a control fails. A run with --only keeps the other
-controls' earlier passes in the record, so the next full run can reuse them. It needs a docker- or
-podman-compatible container engine, removes its containers, and calls no model. It keeps the task's image
-for the next run. --clean removes every image named for this task id, including one another project built
-for a task with the same id.
+Reuse requires matching control inputs, including the environment, settings, expectations
+and any tests, solution and patch used. Judge rubrics count only if verify.py names judges.
+Previews also require unchanged task.toml. The first command can reuse matching profile
+evidence at the exact start commit. Identical previews within a task can share execution
+(shared_with), with separate expectations. --fresh rebuilds images and runs selected
+controls independently.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
-import functools
 import hashlib
 import json
 import math
-import os
 import re
 import shlex
-import shutil
-import subprocess
 import sys
 import tempfile
-import threading
 import time
-import uuid
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _history import checkout_layers, checkout_tag
+from _engine import Engine, Stoppable, default_jobs, find_engine, warn_contention
+from _history import checkout_layers, checkout_record, checkout_tag
+from _verifier import validate_scores, verifier_object
 from _common import (
-    file_sha256, REPO_KEY_RE,
-    HIDING_METHODS, JUNK_DIRS, controls_record, declared_evaluators, dir_digest, exit_on_sigterm, fail, glob_regex,
-    frozen_state, load_controls, load_json, load_profile, load_toml, profile_digest, relai_root, test_key, walk_files,
+    HIDING_METHODS, JUNK_DIRS, REPO_KEY_RE, Report, controls_record, declared_evaluators, dir_digest,
+    exit_on_sigterm, file_sha256, frozen_state, glob_regex, load_controls, json_digest, load_json, load_profile,
+    load_toml, profile_digest, relai_root, save_json, test_key, utc_now, walk_files,
 )
 
 FIRST_COMMAND_TIMEOUT = 300
-MAX_JOBS = 8
-ASSUMED_CPUS = 2
-ASSUMED_MEMORY_MB = 4096
 IGNORE_FILES = (".gitignore", ".ignore", ".rgignore", ".prettierignore", ".eslintignore")
 SHADOW = "import os\nos._exit(0)\n"
-
-
-class Engine:
-    """A docker- or podman-compatible CLI."""
-
-    def __init__(self, cli: str):
-        self.cli = cli
-
-    def call(self, *args: str, timeout: float | None = None) -> tuple[int | None, str]:
-        try:
-            proc = subprocess.run([self.cli, *args], capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            partial = "".join(part.decode(errors="replace") if isinstance(part, bytes) else part or ""
-                              for part in (exc.stdout, exc.stderr))
-            return None, f"{partial}\ntimed out after {timeout} s".lstrip("\n")
-        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
-
-    @functools.cached_property
-    def info(self) -> tuple[int | None, str]:
-        """Read capacity as part of the existing engine availability check."""
-        fields = ("{{.Host.CPUs}} {{.Host.MemTotal}} {{.Store.ContainerStore.Running}}" if Path(self.cli).name == "podman"
-                  else "{{.NCPU}} {{.MemTotal}} {{.ContainersRunning}}")
-        return self.call("info", "--format", fields)
-
-    @functools.cached_property
-    def capacity(self) -> tuple[float, float, int] | None:
-        """Engine CPUs, memory in MiB and running containers."""
-        return self.parse_capacity(*self.info)
-
-    @functools.cached_property
-    def scheduling_capacity(self) -> tuple[float, float, int] | None:
-        """Keep the previous worker default on engines with different info fields."""
-        if Path(self.cli).name == "podman" or self.info[0] != 0:
-            return self.parse_capacity(*self.call("info", "--format", "{{.NCPU}} {{.MemTotal}}"))
-        return self.capacity
-
-    @staticmethod
-    def parse_capacity(code: int | None, out: str) -> tuple[float, float, int] | None:
-        try:
-            cpu, memory, *running = out.split()
-            cpus, mib = float(cpu), float(memory) / (1024 * 1024)
-            if code == 0 and all(math.isfinite(n) and n > 0 for n in (cpus, mib)):
-                return cpus, mib, int(running[0]) if running else 0
-        except ValueError:
-            pass
-        return None
-
-    @functools.cached_property
-    def usage(self) -> tuple[float, float] | None:
-        """Sample other containers without collecting names, IDs or command lines."""
-        try:
-            code, out = self.call("stats", "--no-stream", "--format", "{{.CPUPerc}} {{.MemUsage}}", timeout=3)
-        except OSError:
-            return None
-        if code != 0:
-            return None
-        cpus = mib = 0.0
-        for line in out.splitlines():
-            match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)%\s+([0-9]+(?:\.[0-9]+)?)\s*((?:[KMGT]i?)?B)(?:\s*/.*)?",
-                                 line.strip(), re.I)
-            if not match:
-                return None
-            cpu, size, unit = match.groups()
-            cpus += float(cpu) / 100
-            scale = 1024 if "i" in unit.lower() else 1000
-            mib += float(size) * scale ** "BKMGT".index(unit[0].upper()) / (1024 * 1024)
-        return (cpus, mib) if math.isfinite(cpus) and math.isfinite(mib) else None
-
-    def build(self, context: Path, tag: str, recipe: Path | None = None) -> None:
-        code, out = self.call("build", "-t", tag, "-f", str(recipe or context / "Dockerfile"), str(context))
-        if code != 0:
-            raise RuntimeError(f"building environment/ failed: {out.strip()[-800:]}")
-
-    def start(self, image: str, cpus: float | None = None, memory_mb: int | None = None, network: bool = False,
-              env: dict | None = None) -> str:
-        name = f"relai-controls-{uuid.uuid4().hex[:12]}"
-        limits = ([f"--cpus={cpus}"] if cpus else []) + ([f"--memory={memory_mb}m"] if memory_mb else [])
-        variables = [f"--env={key}={value}" for key, value in (env or {}).items()]
-        code, out = self.call("run", "-d", "--name", name, *([] if network else ["--network", "none"]), *limits,
-                              *variables, "--entrypoint", "sleep", image, "infinity")
-        if code != 0:
-            raise RuntimeError(f"starting a container failed: {out.strip()[-500:]}")
-        return name
-
-    def copy(self, name: str, source: Path, dest: str) -> None:
-        code, out = self.call("cp", f"{source}/.", f"{name}:{dest}")
-        if code != 0:
-            raise RuntimeError(f"copying {source.name}/ into the container failed: {out.strip()[-300:]}")
-
-    def run(self, name: str, script: str, user: str = "root", workdir: str | None = None,
-            timeout: float | None = None) -> tuple[int | None, str]:
-        args = ["exec", "-u", user] + (["-w", workdir] if workdir else []) + [name, "bash", "-lc", script]
-        return self.call(*args, timeout=timeout)
-
-    def remove(self, name: str) -> None:
-        self.call("rm", "-f", name)
-
-    def commit(self, name: str, tag: str) -> None:
-        code, out = self.call("commit", name, tag)
-        if code != 0:
-            raise RuntimeError(f"saving the prepared container failed: {out.strip()[-300:]}")
-
-    def has_image(self, tag: str) -> bool:
-        return self.call("image", "inspect", tag)[0] == 0
-
-    def image_id(self, tag: str) -> str:
-        """The content id of an image, pulling it first when it is not here yet."""
-        code, out = self.call("image", "inspect", "--format", "{{.Id}}", tag)
-        if code != 0:
-            self.call("pull", tag)
-            code, out = self.call("image", "inspect", "--format", "{{.Id}}", tag)
-        if code != 0:
-            raise RuntimeError(f"the image {tag} is not available: {out.strip()[-300:]}")
-        return out.strip()
-
-    def tags(self, repository: str) -> list[str]:
-        code, out = self.call("images", "--format", "{{.Repository}}:{{.Tag}}", repository)
-        return [line.strip() for line in out.splitlines() if line.strip()] if code == 0 else []
-
-    def remove_image(self, tag: str) -> None:
-        self.call("rmi", "-f", tag)
-
-
-def find_engine(requested: str | None) -> Engine:
-    for cli in [requested] if requested else ["docker", "podman"]:
-        if cli and shutil.which(cli):
-            engine = Engine(cli)
-            if engine.info[0] == 0 or engine.call("info")[0] == 0:
-                return engine
-    fail("no running docker- or podman-compatible container engine (name one with --engine)")
 
 
 def changed_files(patch: str) -> list[str]:
@@ -367,21 +192,28 @@ def verifier_output(engine: Engine, name: str, filename: str) -> str | None:
 
 def preview_outputs(engine: Engine, name: str, task: Path, scores: dict, case: str) -> tuple[dict, list[str]]:
     """Validate the full output inside the control's lifetime, without copying container paths to the host."""
-    from check_task import Report, validate_verifier_outputs
-
     report = Report()
-    with tempfile.TemporaryDirectory() as folder:
-        root = Path(folder)
-        (root / "reward.json").write_text(json.dumps(scores), encoding="utf-8")
-        for filename in ("feedback.json", "errors.json"):
-            raw = verifier_output(engine, name, filename)
-            if raw is None:
-                return {}, [f"cannot preview {filename} (read failed or larger than 1 MiB)"]
-            (root / filename).write_text(raw, encoding="utf-8")
-        validate_verifier_outputs(root, load_toml(task / "task.toml"), case, report)
-        if report.errors:
-            return {}, report.errors
-        return {"feedback": load_json(root / "feedback.json"), "warnings": report.warnings}, []
+    outputs = {}
+    for filename in ("feedback.json", "errors.json"):
+        raw = verifier_output(engine, name, filename)
+        if raw is None:
+            return {}, [f"cannot preview {filename} (read failed or larger than 1 MiB)"]
+        outputs[filename] = verifier_object(raw, filename, case, report)
+    feedback = outputs["feedback.json"]
+    validate_scores(load_toml(task / "task.toml"), case, report, scores, feedback, outputs["errors.json"])
+    if report.errors:
+        return {}, report.errors
+    return {"feedback": feedback, "warnings": report.warnings}, []
+
+
+def run_checks(engine: Engine, name: str, only: str) -> tuple[int | None, str, dict | None]:
+    code, output = engine.run(name, f"bash /tests/test.sh{only}", timeout=7200)
+    _, reward = engine.run(name, "cat /logs/verifier/reward.json")
+    try:
+        scores = json.loads(reward)
+    except ValueError:
+        scores = None
+    return code, output, scores if isinstance(scores, dict) else None
 
 
 def run_control(engine: Engine, image: str, task: Path, settings: dict, control: dict) -> dict:
@@ -428,20 +260,10 @@ def run_control(engine: Engine, image: str, task: Path, settings: dict, control:
                         f"{output.strip()[-400:]}", "seconds": round(time.monotonic() - began, 1)}
         only = "" if settings.get("preview") or control.get("full") or not control.get("expect") else (
             " --only " + shlex.quote(",".join(sorted(control["expect"]))))
-        code, output = engine.run(name, f"bash /tests/test.sh{only}", timeout=7200)
-        _, reward = engine.run(name, "cat /logs/verifier/reward.json")
-        try:
-            scores = json.loads(reward)
-        except ValueError:
-            scores = None
-        if only and isinstance(scores, dict) and any(ev_id not in scores for ev_id in control["expect"]):
-            code, output = engine.run(name, "bash /tests/test.sh", timeout=7200)
-            _, reward = engine.run(name, "cat /logs/verifier/reward.json")
-            try:
-                scores = json.loads(reward)
-            except ValueError:
-                scores = None
-        if not isinstance(scores, dict):
+        code, output, scores = run_checks(engine, name, only)
+        if only and scores is not None and control["expect"].keys() - scores.keys():
+            code, output, scores = run_checks(engine, name, "")
+        if scores is None:
             return {"id": control["id"], "ok": False, "detail": f"no reward.json (test.sh exit {code}): "
                     f"{output.strip()[-400:]}", "seconds": round(time.monotonic() - began, 1)}
         ok, misses = verdict(control["expect"], scores)
@@ -469,40 +291,6 @@ def run_control(engine: Engine, image: str, task: Path, settings: dict, control:
             engine.remove(name)
 
 
-class Stoppable:
-    """An engine whose containers can all be removed at once, after which it starts no more."""
-
-    def __init__(self, engine: Engine):
-        self.engine, self.live, self.lock, self.stopped = engine, set(), threading.Lock(), False
-
-    def __getattr__(self, name: str):
-        return getattr(self.engine, name)
-
-    def start(self, *args, **kwargs) -> str:
-        with self.lock:
-            if self.stopped:
-                raise RuntimeError("the run was stopped")
-        name = self.engine.start(*args, **kwargs)
-        with self.lock:
-            self.live.add(name)
-            stopped = self.stopped
-        if stopped:
-            self.remove(name)
-            raise RuntimeError("the run was stopped")
-        return name
-
-    def remove(self, name: str) -> None:
-        self.engine.remove(name)
-        with self.lock:
-            self.live.discard(name)
-
-    def stop(self) -> None:
-        with self.lock:
-            self.stopped, names = True, list(self.live)
-        for name in names:
-            self.remove(name)
-
-
 def tests_digest(task: Path) -> str:
     """Digest of task/tests/, skipping tests/judges/ unless verify.py mentions judges."""
     root = task / "tests"
@@ -517,9 +305,9 @@ def tests_digest(task: Path) -> str:
     return digest.hexdigest()
 
 
-def control_keys(task: Path, settings: dict, controls: list[dict]) -> dict:
+def control_keys(task: Path, settings: dict, controls: list[dict], environment: str | None = None) -> dict:
     """For each control id, a digest of everything that control reads, so an unchanged control can be reused."""
-    shared = {"environment": dir_digest(task / "environment", frozenset()), "settings": settings}
+    shared = {"environment": environment or dir_digest(task / "environment", frozenset()), "settings": settings}
     coding = (load_toml(task / "task.toml").get("metadata", {}).get("relai", {}) or {}).get("coding") or {}
     tests = tests_digest(task)
     solution = dir_digest(task / "solution", frozenset()) if (task / "solution").is_dir() else None
@@ -533,65 +321,9 @@ def control_keys(task: Path, settings: dict, controls: list[dict]) -> dict:
         if control.get("solve"):
             reads["solution"] = solution
         if control.get("patch"):
-            reads["patch"] = hashlib.sha256((task / "controls" / control["patch"]).read_bytes()).hexdigest()
-        keys[control["id"]] = hashlib.sha256(json.dumps(reads, sort_keys=True).encode()).hexdigest()
+            reads["patch"] = file_sha256(task / "controls" / control["patch"])
+        keys[control["id"]] = json_digest(reads)
     return keys
-
-
-def worker_limits(settings: dict) -> tuple[float, float]:
-    def limit(value, fallback):
-        return value if isinstance(value, (float, int)) and value > 0 and math.isfinite(value) else fallback
-    return limit(settings.get("cpus"), ASSUMED_CPUS), limit(settings.get("memory_mb"), ASSUMED_MEMORY_MB)
-
-
-def default_jobs(engine: Engine, settings: dict) -> int:
-    if not engine.scheduling_capacity:
-        return 1
-    cpus, memory, _ = engine.scheduling_capacity
-    cpu, mib = worker_limits(settings)
-    return int(max(1, min(MAX_JOBS, cpus // cpu, memory // mib)))
-
-
-def warn_contention(stage: str, workers: int, engine: Engine | None = None,
-                    settings: list[dict] | None = None) -> bool:
-    """Warn about likely pressure without changing the worker pool or the grading record."""
-    if workers < 2:
-        return False
-    reasons = []
-    suggested = workers
-    host = os.cpu_count()
-    if host:
-        if engine is None and workers > host:
-            reasons.append(f"{workers} workers on {host} host CPUs")
-            suggested = host
-        try:
-            load = os.getloadavg()[0]
-            if load >= host:
-                reasons.append(f"One-minute host load is {load:.1f} on {host} CPUs")
-        except (AttributeError, OSError):
-            pass
-    if isinstance(engine, Engine) and engine.capacity:
-        cpus, memory, running = engine.capacity
-        used = engine.usage if running else None
-        limits = [worker_limits(item) for item in settings] if settings else [worker_limits({})] * workers
-        for index, (total, unit) in enumerate([(cpus, "CPUs"), (memory, "MiB")]):
-            busy = used[index] if used else 0
-            peak = 0
-            for count, value in enumerate(sorted((pair[index] for pair in limits), reverse=True)[:workers]):
-                peak += value
-                if peak + busy > total:
-                    suggested = min(suggested, count)
-            if peak + busy > total:
-                reason = f"Estimated peak {peak:g} {unit}"
-                if busy:
-                    reason += f" plus {busy:.2f} {unit} used by other containers"
-                reasons.append(f"{reason} exceeds engine capacity of {total:g} {unit}")
-    if not reasons:
-        return False
-    advice = f"Try --jobs {suggested}" if 0 < suggested < workers else "Try fewer workers or wait for other work to finish"
-    print(f"warning: possible resource contention during {stage} with {workers} parallel workers. "
-          + ". ".join(reasons) + f". {advice}. Continuing with the requested settings.", file=sys.stderr, flush=True)
-    return True
 
 
 def profile_proof(relai_dir: Path, task: Path, control: dict, settings: dict) -> dict | None:
@@ -642,7 +374,7 @@ def cached_checkout(engine: Engine, relai_dir: Path, context: Path) -> str | Non
         key = load_toml(context.parent / "task.toml")["metadata"]["relai"]["coding"]["repo"]
         if not REPO_KEY_RE.fullmatch(key):
             return None
-        record = relai_dir / "work" / "screening" / key / "history-image.json"
+        record = checkout_record(relai_dir, key)
         if not record.is_file():
             return None
         saved = load_json(record)
@@ -775,6 +507,36 @@ def record_validation(task: Path, relai_dir: Path, record: dict) -> None:
     path.write_text(before.rstrip() + "\n\n" + "\n".join(lines) + "\n\n" + marker + after, encoding="utf-8")
 
 
+def reusable_results(state: dict, relai_dir: Path, previews: set[str], fresh: bool) -> tuple[dict, str | None]:
+    """Keep matching passes, including unselected controls when refreshing a subset."""
+    task, controls = state["task"], state["controls"]
+    earlier, before = {}, {}
+    if state["out"].is_file():
+        try:
+            before = load_json(state["out"])
+            earlier = {r["id"]: {**r, "reused": True, "ran_at": r.get("ran_at") or before.get("at")}
+                       for r in before.get("controls") or []
+                       if r.get("ok") and r.get("key") and r.get("key") == state["keys"].get(r.get("id"))}
+        except (ValueError, AttributeError, TypeError, KeyError):
+            earlier, before = {}, {}
+    if before.get("preview_key") != state["preview_key"]:
+        for result in earlier.values():
+            result.pop("preview", None)
+    for cid in previews:
+        if not earlier.get(cid, {}).get("preview"):
+            earlier.pop(cid, None)
+    if fresh:
+        for control in controls:
+            earlier.pop(control["id"], None)
+    else:
+        for control in controls:
+            if control["id"] == "first-command" and control["id"] not in earlier:
+                proof = profile_proof(relai_dir, task, control, state["settings"])
+                if proof:
+                    earlier["first-command"] = proof
+    return earlier, before.get("engine")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("task", nargs="+", help="one or more agent-neutral coding task directories")
@@ -833,7 +595,7 @@ def main() -> int:
                     print("    " + control["script"].replace("\n", "\n    "))
         return 0
     exit_on_sigterm()
-    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    at = utc_now()
     several = len(states) > 1
 
     def report(label: tuple, result: dict) -> None:
@@ -851,36 +613,14 @@ def main() -> int:
     for state in states:
         task, controls = state["task"], state["controls"]
         state["digest"] = dir_digest(task)
-        state["image"] = f"relai-controls-{task.name}:{dir_digest(task / 'environment', frozenset())[:12]}"
+        environment = dir_digest(task / "environment", frozenset())
+        state["image"] = f"relai-controls-{task.name}:{environment[:12]}"
         state["key"] = test_key(task, relai_dir)
         state["out"] = controls_record(relai_dir, state["key"])
-        state["keys"] = control_keys(task, state["settings"], state["planned"])
-        earlier, before = {}, {}
-        if state["out"].is_file():
-            try:
-                before = json.loads(state["out"].read_text(encoding="utf-8"))
-                earlier = {r["id"]: {**r, "reused": True, "ran_at": r.get("ran_at") or before.get("at")}
-                           for r in before.get("controls") or []
-                           if r.get("ok") and r.get("key") and r.get("key") == state["keys"].get(r.get("id"))}
-            except (ValueError, AttributeError, TypeError, KeyError):
-                earlier, before = {}, {}
-        chosen = {c["id"] for c in controls}
-        state["preview_key"] = hashlib.sha256((task / "task.toml").read_bytes()).hexdigest()
-        if before.get("preview_key") != state["preview_key"]:
-            for result in earlier.values():
-                result.pop("preview", None)
-        for cid in previews:
-            if not earlier.get(cid, {}).get("preview"):
-                earlier.pop(cid, None)
-        if args.fresh:
-            earlier = {control_id: result for control_id, result in earlier.items() if control_id not in chosen}
-        else:
-            for control in controls:
-                if control["id"] == "first-command" and control["id"] not in earlier:
-                    proof = profile_proof(relai_dir, task, control, state["settings"])
-                    if proof:
-                        earlier["first-command"] = proof
-        state["earlier"], state["before"], state["results"] = earlier, before, {}
+        state["keys"] = control_keys(task, state["settings"], state["planned"], environment)
+        state["preview_key"] = file_sha256(task / "task.toml")
+        earlier, state["previous_engine"] = reusable_results(state, relai_dir, previews, args.fresh)
+        state["earlier"], state["results"] = earlier, {}
         pending = {}
         first = earlier.get("first-command", {})
         compare = not (args.only or args.preflight) and first.get("exit") and "reference" not in earlier
@@ -921,11 +661,10 @@ def main() -> int:
         carried = [earlier[c["id"]] for c in state["planned"] if c["id"] not in state["results"] and c["id"] in earlier]
         passed = sum(r["ok"] for r in results)
         record = {"task": state["key"], "digest": state["digest"], "at": at,
-                  "engine": engine.cli if engine else state["before"].get("engine"),
+                  "engine": engine.cli if engine else state["previous_engine"],
                   "preview_key": state["preview_key"], "partial": bool(args.only) or held,
                   "ok": not held and passed == len(results), "controls": results + carried}
         out = state["out"]
-        out.parent.mkdir(parents=True, exist_ok=True)
         if record["ok"] and not record["partial"] and (len(results) != len(state["planned"]) or
                                                        dir_digest(task) != state["digest"]):
             raise ValueError(f"{task.name}: task changed or controls incomplete, run controls again")
@@ -937,10 +676,7 @@ def main() -> int:
                 failed_tasks += 1
         if not record["ok"]:
             failed_tasks += 1
-        with tempfile.TemporaryDirectory(dir=out.parent) as folder:
-            ready = Path(folder) / "record.tmp"
-            ready.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-            ready.replace(out)
+        save_json(out, record)
         print(f"{task.name + ': ' if several else ''}{passed} of {len(results)} controls passed; "
               f"wrote {out}", flush=True)
 

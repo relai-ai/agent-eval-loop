@@ -35,7 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (
     controls_record, declared_evaluators, dir_digest, load_json, load_toml, relai_root, frozen_state, setup_run,
-    test_key,
+    test_key, utc_now,
 )
 
 
@@ -143,7 +143,7 @@ def main() -> int:
 
     status = 0
     changed_state = False
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    now = utc_now()
     for task in tasks:
         if not (task / "task.toml").is_file():
             print(f"error: {task} has no task.toml", file=sys.stderr)

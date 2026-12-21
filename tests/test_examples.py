@@ -3,7 +3,6 @@ Run: python3 -m unittest discover -s tests"""
 
 from __future__ import annotations
 
-import importlib.util
 import contextlib
 import hashlib
 import io
@@ -18,15 +17,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from helpers import ATIF_V2, EXAMPLES, TEMPLATE, Repo, harbor_trial, trajectory
+from helpers import ATIF_V2, EXAMPLES, Repo, harbor_trial, trajectory, load_script
 
 
 def load(name: str):
-    spec = importlib.util.spec_from_file_location(f"example_{name}", EXAMPLES / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(TEMPLATE / "bin"))
-    spec.loader.exec_module(module)
-    return module
+    return load_script(EXAMPLES / f"{name}.py")
 
 
 ADAPTER = """\
@@ -118,15 +113,13 @@ class HarborAgentTest(unittest.TestCase):
         self.assertIsNone(context.n_input_tokens)
 
 
-class JudgeTest(unittest.TestCase):
+class JudgeCase(unittest.TestCase):
     def setUp(self) -> None:
         self.repo = Repo()
         self.judge = load("judge")
         self.task = self.repo.task()
         self.ev = {"id": "explains", "type": "judge", "rubric": "tests/judge.md", "criterion": "c",
                    "min_score": 0.0, "max_score": 1.0}
-        self.repo.write("relai/.env", "ANTHROPIC_API_KEY=sk-ant-test-0123456789abcdefghij\n")
-        self.repo.write("relai/relai.toml", '[judge]\nmodel = "synthetic"\n')
 
     def tearDown(self) -> None:
         self.repo.close()
@@ -139,6 +132,14 @@ class JudgeTest(unittest.TestCase):
             return response
         self.judge.post = post
         return calls
+
+
+class JudgeTest(JudgeCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.run_dir = self.repo.relai / "work/runs/synthetic"
+        self.repo.write("relai/.env", "ANTHROPIC_API_KEY=sk-ant-test-0123456789abcdefghij\n")
+        self.repo.write("relai/relai.toml", '[judge]\nmodel = "synthetic"\n')
 
     def test_self_test_fails_full_marks_and_warns_on_partial_credit_for_an_empty_reply(self):
         expected = {1.0: (1, "FAIL explains:"), 0.5: (0, "WARN explains:"), 0.0: (0, "PASS explains:")}
@@ -215,7 +216,7 @@ class JudgeTest(unittest.TestCase):
         self.assertIn("pending", combine(got, added), "a member judged before a criterion was added is stale")
 
     def test_v2_only_trial_is_judged_and_scored(self):
-        job = self.repo.relai / "work/runs/synthetic"
+        job = self.run_dir
         trial = harbor_trial(job, "t1", self.task, {"looks-up-order": 1}, with_trajectory=False,
                              feedback={"looks-up-order": "found"})
         shutil.copy(ATIF_V2, trial / "agent")
@@ -234,7 +235,7 @@ class JudgeTest(unittest.TestCase):
     def test_a_panel_judges_each_member_once_and_writes_the_combined_result(self):
         self.repo.write("relai/relai.toml", '[judge]\nmodel = "base"\n[judge.panel.low]\nmodel = "m-low"\n'
                                             '[judge.panel.high]\nmodel = "m-high"\n[judge.panel.mid]\nmodel = "m-mid"\n')
-        trial = harbor_trial(self.repo.relai / "work/runs/synthetic", "t1", self.task, {"looks-up-order": 1})
+        trial = harbor_trial(self.run_dir, "t1", self.task, {"looks-up-order": 1})
         scores = {"m-low": 0.0, "m-mid": 0.5, "m-high": 1.0}
         seen = []
 
@@ -253,34 +254,49 @@ class JudgeTest(unittest.TestCase):
             self.assertEqual(self.run_judge()[0], 0)
             self.assertEqual(len(seen), 3, "kept results are not judged again")
 
-    def run_judge(self, *extra: str) -> tuple[int, str]:
+    def run_judge(self, *extra: str, run: Path | None = None) -> tuple[int, str]:
         output = io.StringIO()
-        argv = ["judge.py", str(self.repo.relai / "work/runs/synthetic"), "--relai-dir", str(self.repo.relai), *extra]
+        run = run or self.run_dir
+        argv = ["judge.py", str(run), "--relai-dir", str(self.repo.relai), *extra]
         with patch.object(sys, "argv", argv), contextlib.redirect_stdout(output):
             status = self.judge.main()
         return status, output.getvalue()
 
-    def test_a_stored_off_level_score_is_listed_and_judged_again_only_on_request(self):
+    def test_stale_scores_are_listed_and_judged_again_only_on_request(self):
         toml = self.task / "task.toml"
-        toml.write_text(toml.read_text().replace('rubric = "tests/judge.md"\n', 'rubric = "tests/judge.md"\nlevels = [0.0, 0.5, 1.0]\n'))
-        trial = harbor_trial(self.repo.relai / "work/runs/synthetic", "t1", self.task, {"looks-up-order": 1},
-                             judges={"explains": {"score": 0.85, "feedback": "old"}})
-        calls = self.fake({"stop_reason": "end_turn", "content": [{"type": "text", "text": '{"score": 0.5, "feedback": "new"}'}]})
-        status, out = self.run_judge()
-        self.assertEqual((status, len(calls)), (1, 0), out)
-        self.assertIn("t1 explains: its score 0.85 is not one of the levels [0.0, 0.5, 1.0]", out)
-        self.assertIn("--rejudge-stale", out)
-        self.assertEqual(json.loads((trial / "judges/explains.json").read_text())["score"], 0.85)
-        self.assertEqual(self.run_judge("--rejudge-stale")[0], 0)
-        self.assertEqual(self.run_judge()[0], 0)
-        self.assertEqual(len(calls), 1, "re-judged once on request, then kept")
-        stored = json.loads((trial / "judges/explains.json").read_text())
-        self.assertEqual(stored["score"], 0.5)
-        self.assertEqual(stored["rubric_sha256"], hashlib.sha256((self.task / "tests/judge.md").read_bytes()).hexdigest())
+        original = toml.read_text()
+        rubric = 'rubric = "tests/judge.md"'
+        cases = [
+            ("levels", [0.0, 0.5, 1.0], 0.85, "its score 0.85 is not one of the levels [0.0, 0.5, 1.0]",
+             {"score": 0.5, "feedback": "new"}),
+            ("criteria", ["scope"], 1, "it has no score for the criteria scope",
+             {"feedback": "new", "criteria": {"scope": {"score": 1.0, "feedback": "tight"}}}),
+        ]
+        for field, values, score, reason, reply in cases:
+            with self.subTest(field=field):
+                toml.write_text(original.replace(rubric, f"{rubric}\n{field} = {json.dumps(values)}"))
+                run = self.repo.relai / "work/runs" / field
+                old = {"score": score, "feedback": "old"}
+                trial = harbor_trial(run, "t1", self.task, {"looks-up-order": 1}, judges={"explains": old})
+                result = trial / "judges/explains.json"
+                calls = self.responses([reply])
+                status, out = self.run_judge(run=run)
+                self.assertEqual((status, len(calls)), (1, 0), out)
+                self.assertIn(f"t1 explains: {reason}", out)
+                self.assertIn("--rejudge-stale", out)
+                self.assertEqual(json.loads(result.read_text()), old)
+                self.assertEqual(self.run_judge("--rejudge-stale", run=run)[0], 0)
+                self.assertEqual(self.run_judge(run=run)[0], 0)
+                self.assertEqual(len(calls), 1, "re-judged once on request, then kept")
+                stored = json.loads(result.read_text())
+                key = "criteria" if field == "criteria" else "score"
+                self.assertEqual(stored[key], reply[key])
+                digest = hashlib.sha256((self.task / "tests/judge.md").read_bytes()).hexdigest()
+                self.assertEqual(stored["rubric_sha256"], digest)
 
     def test_a_rubric_change_is_listed_and_unversioned_results_are_flagged_as_possibly_mixed(self):
         old = hashlib.sha256(b"an older rubric").hexdigest()
-        run = self.repo.relai / "work/runs/synthetic"
+        run = self.run_dir
         harbor_trial(run, "t1", self.task, {"looks-up-order": 1},
                      judges={"explains": {"score": 1.0, "feedback": "old", "rubric_sha256": old}})
         harbor_trial(run, "t2", self.task, {"looks-up-order": 1}, judges={"explains": {"score": 1.0, "feedback": "old"}})
@@ -314,8 +330,7 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(result["cost_usd"], 0.018)
 
     def test_a_moved_task_is_found_by_name(self):
-        run = self.repo.relai / "work/runs/synthetic"
-        trial = harbor_trial(run, "t1", self.task, {"looks-up-order": 1})
+        trial = harbor_trial(self.run_dir, "t1", self.task, {"looks-up-order": 1})
         data = json.loads((trial / "result.json").read_text())
         data["task_id"]["path"] = "/elsewhere/checkout/relai/tests/orders"
         (trial / "result.json").write_text(json.dumps(data))
@@ -333,7 +348,7 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
 
     def test_a_forced_run_resumes_and_jobs_judge_in_parallel(self):
-        run = self.repo.relai / "work/runs/synthetic"
+        run = self.run_dir
         for name, when in (("t1", "2026-11-25T08:00:00+00:00"), ("t2", "2026-11-25T10:00:00+00:00")):
             harbor_trial(run, name, self.task, {"looks-up-order": 1},
                          judges={"explains": {"score": 1, "feedback": "old", "judged_at": when}})
@@ -523,24 +538,15 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(roles, ["system", "user", "assistant", "user", "assistant", "user"])
         self.assertIn('"action"', bodies[0]["messages"][1]["content"], "json_object providers see the step shape")
 
-    def test_a_stored_result_without_its_criteria_is_judged_again_on_request(self):
-        toml = self.task / "task.toml"
-        toml.write_text(toml.read_text().replace(
-            'rubric = "tests/judge.md"\n', 'rubric = "tests/judge.md"\ncriteria = ["scope"]\n'))
-        trial = harbor_trial(self.repo.relai / "work/runs/synthetic", "t1", self.task, {"looks-up-order": 1},
-                             judges={"explains": {"score": 1, "feedback": "old"}})
-        calls = self.responses([{"feedback": "new", "criteria": {"scope": {"score": 1.0, "feedback": "tight"}}}])
-        status, out = self.run_judge()
-        self.assertEqual((status, len(calls)), (1, 0), out)
-        self.assertIn("t1 explains: it has no score for the criteria scope", out)
-        self.assertEqual(self.run_judge("--rejudge-stale")[0], 0)
-        self.assertEqual(self.run_judge()[0], 0)
-        self.assertEqual(len(calls), 1)
-        self.assertIn("criteria", json.loads((trial / "judges/explains.json").read_text()))
+    def attempt_history(self, trial: Path) -> list[dict]:
+        result = trial / "judges/explains.json"
+        lines = result.with_suffix(".attempts.jsonl").read_text().splitlines()
+        history = [json.loads(line) for line in lines]
+        self.assertEqual(json.loads(result.read_text()), history[-1])
+        return history
 
     def test_invalid_verdicts_retain_usage_and_retry_history(self):
-        run = self.repo.relai / "work/runs/synthetic"
-        trial = harbor_trial(run, "t1", self.task, {"looks-up-order": 1})
+        trial = harbor_trial(self.run_dir, "t1", self.task, {"looks-up-order": 1})
         responses = iter([
             {"score": 3, "feedback": "out of bounds"},
             {"score": 1, "feedback": ""},
@@ -554,20 +560,16 @@ class JudgeTest(unittest.TestCase):
                     "usage": {"input_tokens": 100, "cost": 0.02},
                     "content": [{"type": "text", "text": json.dumps(verdict)}]}
         self.judge.post = post
-        argv = ["judge.py", str(run), "--relai-dir", str(self.repo.relai)]
-        with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(self.judge.main(), 1)
-            self.assertEqual(self.judge.main(), 1)
-            self.assertEqual(self.judge.main(), 0)
-            self.assertEqual(self.judge.main(), 0, "completed scores are still skipped")
-        out = trial / "judges/explains.json"
-        history = [json.loads(line) for line in out.with_suffix(".attempts.jsonl").read_text().splitlines()]
+        self.assertEqual(self.run_judge()[0], 1)
+        self.assertEqual(self.run_judge()[0], 1)
+        self.assertEqual(self.run_judge()[0], 0)
+        self.assertEqual(self.run_judge()[0], 0, "completed scores are still skipped")
+        history = self.attempt_history(trial)
         self.assertEqual(len(calls), 3)
         self.assertEqual(len(history), 3)
         self.assertIn("outside", history[0]["error"])
         self.assertEqual(history[1]["error"], "judge returned no feedback")
         self.assertEqual(history[2]["score"], 1)
-        self.assertEqual(json.loads(out.read_text()), history[-1])
         self.assertAlmostEqual(sum(attempt["cost_usd"] for attempt in history), 0.06)
         for attempt in history:
             self.assertEqual(attempt["usage"]["input_tokens"], 100)
@@ -575,8 +577,7 @@ class JudgeTest(unittest.TestCase):
             self.assertTrue(attempt["judged_at"])
 
     def test_retry_keeps_legacy_result_and_force_appends_one_attempt(self):
-        run = self.repo.relai / "work/runs/synthetic"
-        trial = harbor_trial(run, "t1", self.task, {"looks-up-order": 1})
+        trial = harbor_trial(self.run_dir, "t1", self.task, {"looks-up-order": 1})
         out = trial / "judges/explains.json"
         out.parent.mkdir()
         legacy = {"error": "prior invalid verdict", "usage": {"cost": 0.01}, "cost_usd": 0.01}
@@ -584,17 +585,13 @@ class JudgeTest(unittest.TestCase):
         calls = self.fake({"stop_reason": "end_turn", "model": "synthetic",
                            "usage": {"cost": 0.02},
                            "content": [{"type": "text", "text": '{"score": 1, "feedback": "ok"}'}]})
-        argv = ["judge.py", str(run), "--relai-dir", str(self.repo.relai)]
-        with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(self.judge.main(), 0)
-        with patch.object(sys, "argv", argv + ["--force"]), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(self.judge.main(), 0)
-        history = [json.loads(line) for line in out.with_suffix(".attempts.jsonl").read_text().splitlines()]
+        self.assertEqual(self.run_judge()[0], 0)
+        self.assertEqual(self.run_judge("--force")[0], 0)
+        history = self.attempt_history(trial)
         self.assertEqual(len(calls), 2)
         self.assertEqual(len(history), 3)
         self.assertEqual(history[0], legacy)
         self.assertAlmostEqual(sum(attempt["cost_usd"] for attempt in history), 0.05)
-        self.assertEqual(json.loads(out.read_text()), history[-1])
 
     def test_billed_refusals_and_invalid_json_keep_usage_in_history(self):
         self.repo.write("relai/.env", "ANTHROPIC_API_KEY=synthetic-anthropic-token\nOPENAI_API_KEY=synthetic-openai-token\n")
@@ -615,11 +612,8 @@ class JudgeTest(unittest.TestCase):
                     ]
                 for response in responses:
                     self.fake({**response, "model": "served", "usage": {"input_tokens": 50, "cost": 0.03}})
-                    argv = ["judge.py", str(run), "--relai-dir", str(self.repo.relai)]
-                    with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
-                        self.assertEqual(self.judge.main(), 1)
-                out = trial / "judges/explains.json"
-                history = [json.loads(line) for line in out.with_suffix(".attempts.jsonl").read_text().splitlines()]
+                    self.assertEqual(self.run_judge(run=run)[0], 1)
+                history = self.attempt_history(trial)
                 self.assertEqual(len(history), 2)
                 self.assertAlmostEqual(sum(row["cost_usd"] for row in history), 0.06)
                 for row in history:
@@ -627,7 +621,6 @@ class JudgeTest(unittest.TestCase):
                     self.assertEqual(row["usage"]["input_tokens"], 50)
                     self.assertTrue(row["error"])
                     self.assertTrue(row["judged_at"])
-                self.assertEqual(json.loads(out.read_text()), history[-1])
 
 
 class OutboundRedactionTest(unittest.TestCase):
@@ -977,7 +970,6 @@ class TriageTest(unittest.TestCase):
         self.assertEqual(len((d / "verdicts.jsonl").read_text().splitlines()), 1)
 
     def test_triage_run_resume_and_lanes(self):
-        import subprocess, sys
         self.repo.write("relai/relai.toml", '[triage]\nprovider = "openrouter"\nmodel = "cheap"\n')
         self.repo.write("relai/wiki/risks/early-transfer.md", "# Transfers too early\nObservable failure: transfer.\n")
         self.repo.task("orders")
@@ -1201,68 +1193,46 @@ class SingleCallTest(unittest.TestCase):
         self.assertFalse(self.test_dir.exists())
 
 
-class AnyProviderTest(unittest.TestCase):
+class AnyProviderTest(JudgeCase):
     def setUp(self) -> None:
-        self.repo = Repo()
-        self.judge = load("judge")
-        self.task = self.repo.task()
-        self.ev = {"id": "explains", "type": "judge", "rubric": "tests/judge.md", "criterion": "c",
-                   "min_score": 0.0, "max_score": 1.0}
+        super().setUp()
+        self.compatible = {"provider": "openai-compatible", "model": "m", "base_url": "http://llm:8081/v1/",
+                           "api_key_env": "LLM_KEY"}
         self.repo.write("relai/.env", "OPENROUTER_API_KEY=or-test-0123456789abcdef\nLLM_KEY=llm-test-0123456789\n")
 
-    def tearDown(self) -> None:
-        self.repo.close()
-
-    def fake(self):
-        calls = []
-
-        def post(url, headers, body):
-            calls.append((url, headers, body))
-            return {"model": "served", "choices": [{"message": {"content": '{"score": 1, "feedback": "fine"}'}}]}
-        self.judge.post = post
-        return calls
-
-    def test_openrouter_asks_for_cost_and_judge_records_it(self):
-        calls = []
-        self.judge.post = lambda url, headers, body: (calls.append(body) or {
-            "model": "m", "usage": {"prompt_tokens": 10, "cost": 0.0123},
-            "choices": [{"message": {"content": '{"score": 1, "feedback": "fine"}'}}]})
+    def judge_with(self, config):
         traj = trajectory([{"source": "user", "message": "hi"}, {"source": "agent", "message": "ok"}])
-        r = self.judge.judge_one({"provider": "openrouter", "model": "m"}, self.repo.relai, self.task, self.ev, traj, {})
-        self.assertEqual(calls[0]["usage"], {"include": True})
-        self.assertEqual(r["cost_usd"], 0.0123)
+        return self.judge.judge_one(config, self.repo.relai, self.task, self.ev, traj, {})
 
-    def test_openrouter_and_compatible_urls_and_keys(self):
-        calls = self.fake()
-        traj = trajectory([{"source": "user", "message": "hi"}, {"source": "agent", "message": "ok"}])
-        r = self.judge.judge_one({"provider": "openrouter", "model": "anthropic/claude-opus-5.5"},
-                                 self.repo.relai, self.task, self.ev, traj, {})
-        self.assertEqual(r["score"], 1)
-        self.assertEqual(calls[0][0], "https://openrouter.ai/api/v1/chat/completions")
-        self.assertEqual(calls[0][1]["authorization"], "Bearer or-test-0123456789abcdef")
-        self.judge.judge_one({"provider": "openai-compatible", "model": "m", "base_url": "http://llm:4000/v1/",
-                              "api_key_env": "LLM_KEY"}, self.repo.relai, self.task, self.ev, traj, {})
-        self.assertEqual(calls[1][0], "http://llm:4000/v1/chat/completions")
-        self.assertEqual(calls[1][1]["authorization"], "Bearer llm-test-0123456789")
+    def valid_reply(self, **extra):
+        message = {"content": '{"score": 1, "feedback": "fine"}'}
+        return self.fake({"model": "served", "choices": [{"message": message}], **extra})
 
-    def test_compatible_json_object_response_format_for_servers_without_json_schema(self):
-        calls = self.fake()
-        traj = trajectory([{"source": "user", "message": "hi"}, {"source": "agent", "message": "ok"}])
-        config = {"provider": "openai-compatible", "model": "m", "base_url": "http://llm:8081/v1",
-                  "api_key_env": "LLM_KEY"}
-        self.judge.judge_one(config, self.repo.relai, self.task, self.ev, traj, {})
-        self.assertEqual(calls[0][2]["response_format"]["type"], "json_schema")
-        r = self.judge.judge_one({**config, "response_format": "json_object"}, self.repo.relai, self.task,
-                                 self.ev, traj, {})
-        self.assertEqual(r["score"], 1)
+    def test_openrouter_authenticates_and_requests_cost(self):
+        calls = self.valid_reply(usage={"prompt_tokens": 10, "cost": 0.0123})
+        result = self.judge_with({"provider": "openrouter", "model": "anthropic/claude-opus-5.5"})
+        url, headers, body = calls[0]
+        self.assertEqual(url, "https://openrouter.ai/api/v1/chat/completions")
+        self.assertEqual(headers["authorization"], "Bearer or-test-0123456789abcdef")
+        self.assertEqual(body["usage"], {"include": True})
+        self.assertEqual(result["score"], 1)
+        self.assertEqual(result["cost_usd"], 0.0123)
+
+    def test_compatible_server_uses_configured_url_key_and_response_format(self):
+        calls = self.valid_reply()
+        self.judge_with(self.compatible)
+        url, headers, body = calls[0]
+        self.assertEqual(url, "http://llm:8081/v1/chat/completions")
+        self.assertEqual(headers["authorization"], "Bearer llm-test-0123456789")
+        self.assertEqual(body["response_format"]["type"], "json_schema")
+        result = self.judge_with({**self.compatible, "response_format": "json_object"})
+        self.assertEqual(result["score"], 1)
         self.assertEqual(calls[1][2]["response_format"], {"type": "json_object", "schema": self.judge.SCHEMA})
         with self.assertRaises(SystemExit):
-            self.judge.judge_one({**config, "response_format": "text"}, self.repo.relai, self.task, self.ev, traj, {})
+            self.judge_with({**self.compatible, "response_format": "text"})
 
     def test_replies_that_do_not_match_the_schema_record_an_error(self):
-        traj = trajectory([{"source": "user", "message": "hi"}, {"source": "agent", "message": "ok"}])
-        config = {"provider": "openai-compatible", "model": "m", "base_url": "http://llm:8081/v1",
-                  "api_key_env": "LLM_KEY", "response_format": "json_object"}
+        config = {**self.compatible, "response_format": "json_object"}
         for content, problem in (('{"score": "high", "feedback": "x"}', "reply.score"),
                                  ('{"score": true, "feedback": "x"}', "reply.score"),
                                  ('{"score": 1}', "missing 'feedback'"),
@@ -1270,7 +1240,7 @@ class AnyProviderTest(unittest.TestCase):
                                  ('[1]', "reply is not of type object")):
             with self.subTest(content=content):
                 self.judge.post = lambda url, headers, body: {"choices": [{"message": {"content": content}}]}
-                r = self.judge.judge_one(config, self.repo.relai, self.task, self.ev, traj, {})
+                r = self.judge_with(config)
                 self.assertNotIn("score", r)
                 self.assertIn(problem, r["error"])
         triage = load("triage")

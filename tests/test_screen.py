@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import contextlib
 import getpass
-import importlib.util
 import io
 import json
 import os
@@ -23,16 +22,8 @@ import unittest.mock
 from argparse import Namespace
 from pathlib import Path
 
-from helpers import TEMPLATE, Repo
-from test_coding_evals import CALC, fill_task, have_pytest, make_bundle, make_source_repo, sh
-
-
-def load(name: str):
-    sys.path.insert(0, str(TEMPLATE / "bin"))
-    spec = importlib.util.spec_from_file_location(f"relai_{name}", TEMPLATE / "bin" / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from helpers import Repo, load_checker
+from test_coding_evals import CALC, SKILL, VERIFIER, fill_task, have_pytest, make_bundle, make_source_repo, sh
 
 
 class FakeEngine:
@@ -88,8 +79,8 @@ class ScreeningTest(unittest.TestCase):
         self.project.write("relai/relai.toml", f'[coding_evals]\nrepos = {{ calc = "{self.src["repo"]}" }}\n')
         self.workspace = self.tmp / "container" / "app"
         self.engine = FakeEngine(self.workspace, self.tmp / "images")
-        self.screen = load("screen")
-        self.repo_profile = load("repo_profile")
+        self.screen = load_checker("screen")
+        self.repo_profile = load_checker("repo_profile")
         self.screen.find_engine = lambda requested: self.engine
         self.repo_profile.find_engine = lambda requested: self.engine
 
@@ -97,11 +88,11 @@ class ScreeningTest(unittest.TestCase):
         self.project.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def profile(self, extra: str = "") -> None:
+    def profile(self, extra: str = "", *, install: str = "touch installed.marker") -> None:
         python = f"{sys.executable} -m pytest -q -p no:cacheprovider"
         self.project.write("relai/repos/calc/profile.toml", "\n".join([
             'image = "python:3.12-bookworm"', f'workspace = "{self.workspace}"', f'user = "{getpass.getuser()}"',
-            'install = "touch installed.marker"', 'test_globs = ["tests/**"]', f'replay = "{python} {{tests}}"',
+            f'install = {json.dumps(install)}', 'test_globs = ["tests/**"]', f'replay = "{python} {{tests}}"',
             extra, ""]))
 
     def run_screen(self, *args: str) -> subprocess.CompletedProcess:
@@ -393,7 +384,6 @@ class ScreeningTest(unittest.TestCase):
 
     def test_preselected_batch_records_ranges_and_combines_independent_authors(self):
         self.profile('[commands]\ntest = {command="pytest tests"}')
-        verifier = TEMPLATE.parents[1] / "coding-evals" / "verifier"
         common, a, b = (self.tmp / name for name in ("shared.json", "a.json", "b.json"))
         common.write_text(json.dumps({"$shared": {"design": {"scope": ["calc.py"], "request": "symptom",
                                                             "public": False, "evidence": "Shared facts."}}}))
@@ -404,7 +394,7 @@ class ScreeningTest(unittest.TestCase):
         a.write_text(json.dumps({"mean": entry}))
         b.write_text(json.dumps({"other": {"design": design, "fix": self.src["fix"]}}))
         fix = self.attempt("    return 0 if not values else sum(values) / len(values)\n")
-        args = ("--verifier", str(verifier), "--batch", str(common), str(a))
+        args = ("--verifier", str(VERIFIER), "--batch", str(common), str(a))
         selection = ("--selection", "reviewer", "Approved in the project brief")
         self.assertEqual(self.scaffold(*args).returncode, 2)
         self.assertIn("duplicate", self.scaffold(*args, str(a), *selection).stderr)
@@ -436,7 +426,7 @@ class ScreeningTest(unittest.TestCase):
         self.run_screen("inventory")
         path = self.tmp / "inputs.json"
         args = ("--batch", str(path), "--selection", "user", "Selected", "--verifier",
-                str(TEMPLATE.parents[1] / "coding-evals/verifier"))
+                str(VERIFIER))
         design = {"instruction": "Fix mean.", "behavior": "No crash.", "criterion": "Zero.", "request": "symptom"}
         path.write_text(json.dumps({"pr-12": {"design": design, "start": self.src["fix"], "fix": self.src["fix"]}}))
         self.assertIn("range differs", self.scaffold(*args).stderr)
@@ -450,13 +440,12 @@ class ScreeningTest(unittest.TestCase):
     def test_shared_judges_copy_the_projects_rubrics(self):
         self.profile('[commands]\ntest = {command="pytest tests"}')
         self.run_screen("inventory")
-        skill = TEMPLATE.parents[1] / "coding-evals"
-        source = skill / "references/evaluators"
+        source = SKILL / "references/evaluators"
         project = self.tmp / "evaluators"
         shutil.copytree(source, project)
         rubric = project / "safe-process/rubric.md"
         rubric.write_text(rubric.read_text() + "\nRun the project checks after editing.\n")
-        made = self.scaffold("pr-12", "--verifier", str(skill / "verifier"),
+        made = self.scaffold("pr-12", "--verifier", str(VERIFIER),
                              "--judges-from", str(project / "judges.toml"))
         self.assertEqual(made.returncode, 0, made.stderr)
         task = self.project.relai / "tests/calc--pr-12"
@@ -469,9 +458,8 @@ class ScreeningTest(unittest.TestCase):
     def test_shared_controls_and_opt_in_profile_checks(self):
         self.profile('[commands]\ntest = {command="pytest tests"}\nlint = {command="lint .", timeout_sec=42}')
         self.run_screen("inventory")
-        verifier = TEMPLATE.parents[1] / "coding-evals" / "verifier"
         path = self.tmp / "prepared.json"
-        args = ("pr-12", "--inputs", str(path), "--verifier", str(verifier))
+        args = ("pr-12", "--inputs", str(path), "--verifier", str(VERIFIER))
         shared = {"profile_checks": ["lint"], "restore": ["tests/**"], "protected": ["grading/**"],
                   "controls": [{"id": "bad-style", "edits": [["calc.py", "a + b", "a+b"]],
                                 "hide": True, "expect": {"lint": 0}}]}
@@ -490,7 +478,7 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual(params["command_lint"], {"command": "lint .", "timeout_sec": 42})
         self.assertEqual(params["restore"], shared["restore"])
         self.assertIn('task.command("lint", "command_lint", "lint")', (task / "tests/verify.py").read_text())
-        _, plan = load("controls").plan(task)
+        _, plan = load_checker("controls").plan(task)
         self.assertEqual(sum(c["id"].startswith("bad-style/") for c in plan), 4)
         expected = {c["id"]: c["expect"] for c in plan if "expect" in c}
         self.assertEqual(expected["alternative"], expected["reference"])
@@ -499,7 +487,6 @@ class ScreeningTest(unittest.TestCase):
     def test_prepared_inputs_apply_at_the_right_revision_before_protection(self):
         self.profile('[commands]\ntest = { command = "pytest tests" }')
         self.run_screen("inventory")
-        verifier = TEMPLATE.parents[1] / "coding-evals" / "verifier"
         inputs = self.tmp / "inputs.json"
         example = self.tmp / "example.toml"
         example.write_text('[[metadata.relai.evaluators]]\nid="lint"\ntype="code"\n'
@@ -507,7 +494,7 @@ class ScreeningTest(unittest.TestCase):
                            'rubric="tests/judges/review.md"\ninputs=["trajectory"]\n')
         (self.tmp / "judges").mkdir()
         (self.tmp / "judges/review.md").write_text("Review the edits.")
-        args = ("pr-12", "--verifier", str(verifier), "--inputs", str(inputs), "--judges-from", str(example))
+        args = ("pr-12", "--verifier", str(VERIFIER), "--inputs", str(inputs), "--judges-from", str(example))
         entry = {"protected": ["grading/**"], "restore": ["tests/**"], "new_files_ok": [],
                  "git_fixtures": ["tests/test_calc.py"],
                  "hidden": {"grading/test_case.py": "assert True\n"},
@@ -559,8 +546,7 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual(candidate["design"], design)
         self.assertEqual(candidate["state"], "inventoried")
         self.assertIsNone(candidate["verdict"])
-        verifier = TEMPLATE.parents[1] / "coding-evals" / "verifier"
-        made = self.scaffold("pr-12", "--verifier", str(verifier))
+        made = self.scaffold("pr-12", "--verifier", str(VERIFIER))
         self.assertEqual(made.returncode, 0, made.stderr)
         task = self.project.relai / "tests" / "calc--pr-12"
         self.assertEqual((task / "instruction.md").read_text(), design["instruction"] + "\n")
@@ -586,14 +572,17 @@ class ScreeningTest(unittest.TestCase):
         checked = self.project.run("check_task.py", str(task), "--no-harbor", "--review")
         self.assertIn("Snapshot differs from the start tree: tests/test_calc.py", checked.stdout)
 
-    def test_reuse_control_checks_patch_then_compares_setup(self):
-        self.profile('[commands]\ntest = { command = "pytest tests" }')
-        self.run_screen("inventory")
-        verifier = TEMPLATE.parents[1] / "coding-evals" / "verifier"
-        made = self.scaffold("pr-12", "--verifier", str(verifier), "--id", "first")
+    def first_task(self, profile: str = "") -> Path:
+        self.profile(profile)
+        inventory = self.run_screen("inventory")
+        self.assertEqual(inventory.returncode, 0, inventory.stderr)
+        made = self.scaffold("pr-12", "--verifier", str(VERIFIER), "--id", "first")
         self.assertEqual(made.returncode, 0, made.stderr)
-        root = self.project.relai / "tests"
-        first = root / "first"
+        return self.project.relai / "tests/first"
+
+    def test_reuse_control_checks_patch_then_compares_setup(self):
+        first = self.first_task('[commands]\ntest = { command = "pytest tests" }')
+        root = first.parent
         check = self.project.run("check_task.py", str(first), "--no-harbor")
         self.assertIn("replace the scaffold", check.stdout)
         c = {"id": "regression", "patch": "break.patch", "solve": True, "expect": {"no-regressions": 0}}
@@ -614,19 +603,19 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual((second / "controls/break.patch").read_text(), patch.read_text())
         self.assertEqual(json.loads((second / "controls/controls.json").read_text())["controls"], [c])
         (second / "tests/verify.py").write_text("changed")
-        checker = load("check_task")
+        checker = load_checker("check_task")
         report = checker.Report()
         checker.review_evidence(second, tomllib.loads((second / "task.toml").read_text()), self.project.relai,
                                 first, report)
         self.assertIn("Changed, added or removed setup inputs: tests/verify.py", " ".join(report.notes))
 
     def test_scaffold_writes_a_task_from_the_candidate_and_the_profile(self):
-        self.profile('[env]\nMODE = "ci"\n\n[commands]\ntest = { command = "python -m pytest -q", timeout_sec = 60 }')
+        self.profile('[env]\nMODE = "ci"\n\n[commands]\ntest = { command = "python -m pytest -q", timeout_sec = 60 }',
+                     install="touch installed.marker\ntouch b.marker")
         self.run_screen("inventory")
-        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
         self.run_screen("case", "pr-12", "--behavior", "mean([]) is 0.0", "--determined-by", "docs",
                         "--evidence", "README.md line 12")
-        made = self.scaffold("pr-12", "--verifier", str(verifier))
+        made = self.scaffold("pr-12", "--verifier", str(VERIFIER))
         self.assertEqual(made.returncode, 0, made.stderr)
         self.assertIn("left to write", made.stdout)
         self.assertIn("| mean([]) is 0.0 | docs | README.md line 12 |  |",
@@ -636,6 +625,8 @@ class ScreeningTest(unittest.TestCase):
         self.assertIn(f'= {self.src["start"]}', docker)
         self.assertIn(f"RUN ! git cat-file -e {self.src['fix']}", docker)
         self.assertIn('ENV MODE="ci"', docker)
+        self.assertIn('RUN ["bash", "-lc", "touch installed.marker\\ntouch b.marker"]', docker)
+        self.assertNotIn("\ntouch b.marker", docker)
         self.assertLess(docker.index("touch installed.marker"), docker.index("RUN ! git cat-file"))
         heads = sh(self.tmp, "git", "bundle", "list-heads", str(task / "environment" / "repo.bundle"))
         self.assertEqual(heads.split(), [self.src["start"], "refs/heads/main"])
@@ -656,16 +647,12 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual(toml["metadata"]["relai"]["id"], "calc--pr-12")
         self.assertEqual(len(coding["profile"]), 12)
         self.assertEqual(self.record()["candidates"][0]["task"], "calc--pr-12")
-        again = self.scaffold("pr-12", "--verifier", str(verifier))
+        again = self.scaffold("pr-12", "--verifier", str(VERIFIER))
         self.assertEqual(again.returncode, 2)
         self.assertIn("already exists", again.stderr)
 
     def test_scaffold_like_copies_what_tasks_from_one_repository_share(self):
-        self.profile()
-        self.run_screen("inventory")
-        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
-        self.assertEqual(self.scaffold("pr-12", "--verifier", str(verifier), "--id", "first").returncode, 0)
-        first = self.project.relai / "tests" / "first"
+        first = self.first_task()
         params = json.loads((first / "tests" / "params.json").read_text())
         params.update({"lint": {"command": "ruff check .", "timeout_sec": 60}, "restore": ["setup.cfg"]})
         (first / "tests" / "params.json").write_text(json.dumps(params))
@@ -688,11 +675,7 @@ class ScreeningTest(unittest.TestCase):
         self.assertEqual(self.scaffold("pr-12", "--id", "third").returncode, 2)
 
     def test_scaffold_edits_only_its_own_toml_keys_and_leaves_nothing_after_a_failure(self):
-        self.profile()
-        self.run_screen("inventory")
-        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
-        self.assertEqual(self.scaffold("pr-12", "--verifier", str(verifier), "--id", "first").returncode, 0)
-        first = self.project.relai / "tests" / "first"
+        first = self.first_task()
         toml = (first / "task.toml").read_text()
         spaced = toml.replace('name = "relai/first"', 'name="relai/first"').replace('id = "first"', 'id    = "first"')
         self.assertNotEqual(spaced, toml)
@@ -716,24 +699,11 @@ class ScreeningTest(unittest.TestCase):
     def test_scaffold_writes_one_task_per_candidate_and_goes_on_past_one_it_cannot_write(self):
         self.profile()
         self.run_screen("inventory")
-        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
-        made = self.scaffold("pr-12", "missing", "--verifier", str(verifier))
+        made = self.scaffold("pr-12", "missing", "--verifier", str(VERIFIER))
         self.assertEqual(made.returncode, 2)
         self.assertIn("wrote nothing for missing", made.stderr)
         self.assertTrue((self.project.relai / "tests" / "calc--pr-12" / "task.toml").is_file())
-        self.assertEqual(self.scaffold("pr-12", "pr-12", "--verifier", str(verifier), "--id", "x").returncode, 2)
-
-    def test_scaffold_writes_a_several_line_install_as_one_instruction(self):
-        self.profile()
-        path = self.project.relai / "repos" / "calc" / "profile.toml"
-        path.write_text(path.read_text().replace('install = "touch installed.marker"',
-                                                 'install = """touch a.marker\ntouch b.marker"""'))
-        self.run_screen("inventory")
-        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
-        self.assertEqual(self.scaffold("pr-12", "--verifier", str(verifier)).returncode, 0)
-        docker = (self.project.relai / "tests" / "calc--pr-12" / "environment" / "Dockerfile").read_text()
-        self.assertIn('RUN ["bash", "-lc", "touch a.marker\\ntouch b.marker"]', docker)
-        self.assertNotIn("\ntouch b.marker", docker)
+        self.assertEqual(self.scaffold("pr-12", "pr-12", "--verifier", str(VERIFIER), "--id", "x").returncode, 2)
 
     @unittest.skipUnless(have_pytest(), "pytest is not installed")
     def test_replay_from_an_image_installed_at_a_later_commit_keeps_the_fixes_files(self):
@@ -852,8 +822,7 @@ class ScreeningTest(unittest.TestCase):
         refused = self.run_screen("replay", "pr-12", "pr-13", "--attempt", self.src["start"])
         self.assertEqual(refused.returncode, 2)
         self.assertIn("--attempt applies to one candidate", refused.stderr)
-        verifier = Path(__file__).resolve().parent.parent / "skills" / "coding-evals" / "verifier"
-        made = self.scaffold("pr-12", "pr-13", "--verifier", str(verifier), "--jobs", "2")
+        made = self.scaffold("pr-12", "pr-13", "--verifier", str(VERIFIER), "--jobs", "2")
         self.assertEqual(made.returncode, 0, made.stderr)
         for task_id in ("calc--pr-12", "calc--pr-13"):
             self.assertTrue((self.project.relai / "tests" / task_id / "task.toml").is_file())
@@ -869,10 +838,9 @@ class ScreeningTest(unittest.TestCase):
         tip = sh(repo, "git", "rev-parse", "HEAD").strip()
         self.profile()
         self.run_screen("inventory")
-        verifier = TEMPLATE.parents[1] / "coding-evals/verifier"
         trace = self.tmp / "scaffold-trace.jsonl"
         with unittest.mock.patch.dict(os.environ, {"GIT_TRACE2_EVENT": str(trace)}):
-            made = self.scaffold("pr-13", "pr-12", "--verifier", str(verifier), "--jobs", "2", "--shared-history")
+            made = self.scaffold("pr-13", "pr-12", "--verifier", str(VERIFIER), "--jobs", "2", "--shared-history")
         self.assertEqual(made.returncode, 0, made.stderr)
         commands = {event["hierarchy"] for event in map(json.loads, trace.read_text().splitlines())
                     if event["event"] == "cmd_name"}
@@ -889,7 +857,7 @@ class ScreeningTest(unittest.TestCase):
         portable = self.tmp / "export"
         shutil.copytree(second, portable)
         shutil.rmtree(self.project.relai / "work")
-        checker = load("check_task")
+        checker = load_checker("check_task")
         start, fix = self.src["start"], self.src["fix"]
         self.assertEqual(checker.bundle_contents(first / "repo.bundle", [fix, tip])[:2], ([], [start]))
         base, delta = portable / "repo.bundle", portable / "start.bundle"
@@ -909,7 +877,7 @@ class ScreeningTest(unittest.TestCase):
             checker.bundle_contents(base, [tip], increment=delta)
 
     def test_shared_history_rejects_unrelated_starts_and_non_fast_forward(self):
-        history = load("_history")
+        history = load_checker("_history")
         repo = self.src["repo"]
         start, fix = self.src["start"], self.src["fix"]
         sh(repo, "git", "checkout", "-q", "--orphan", "other")
@@ -924,7 +892,7 @@ class ScreeningTest(unittest.TestCase):
         sh(repo, "git", "branch", "-f", "main", other)
         sh(repo, "git", "bundle", "create", str(wrong), "refs/heads/main")
         with self.assertRaisesRegex(ValueError, "cannot apply"):
-            load("check_task").bundle_contents(packer.bundle, [other], increment=wrong)
+            history.bundle_contents(packer.bundle, [other], increment=wrong)
         old_bytes = packer.bundle.read_bytes()
         packer.bundle.unlink()
         packer.bundle.write_bytes(b"corrupted")
@@ -971,7 +939,7 @@ class ScreeningTest(unittest.TestCase):
         self.assertTrue((workspace / "installed.marker").exists())
         self.assertFalse((workspace / ".git/objects/info/alternates").exists())
         self.assertEqual(len(engine.removed_images), 1)
-        controls = load("controls")
+        controls = load_checker("controls")
         record = self.project.relai / "work/screening/calc/history-image.json"
         saved = json.loads(record.read_text())
         context = self.project.relai / "tests/calc--one/environment"
@@ -997,10 +965,7 @@ class ScreeningTest(unittest.TestCase):
         self.assertFalse(record.exists())
 
     def test_bundle_contents_reuses_verified_bundle_by_hash_without_repo_writes(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("relai_check_task_cache", TEMPLATE / "bin" / "check_task.py")
-        checker = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(checker)
+        checker = load_checker("_history")
         bundle = make_bundle(self.src, self.tmp / "cached.bundle")
         calls = []
         real_run = checker.subprocess.run

@@ -4,10 +4,8 @@ Run: python3 -m unittest discover -s tests"""
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import shutil
-import sys
 import tempfile
 import threading
 import unittest
@@ -16,7 +14,7 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from helpers import EXAMPLES, Repo, harbor_job, harbor_trial
+from helpers import EXAMPLES, Repo, harbor_job, harbor_trial, load_script
 
 TOKEN = "test-token"
 
@@ -213,13 +211,6 @@ def write_task(root: Path) -> Path:
     return root
 
 
-def load(path: Path, name: str):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 class TaskFixture(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="relai-neutral-"))
@@ -232,7 +223,7 @@ class TaskFixture(unittest.TestCase):
 class ServiceJournalTest(TaskFixture):
     def setUp(self) -> None:
         super().setUp()
-        module = load(EXAMPLES / "mcp_service.py", "journal_service")
+        module = load_script(EXAMPLES / "mcp_service.py")
         self.service = module.Service(self.task / "environment" / "notes", "notes")
 
     def test_later_state_changes_preserve_the_response_previously_seen_by_the_agent(self):
@@ -258,7 +249,7 @@ class ServiceJournalTest(TaskFixture):
 
 class ServiceFixture:
     def __init__(self, folder: Path) -> None:
-        self.module = load(EXAMPLES / "mcp_service.py", "example_mcp_service")
+        self.module = load_script(EXAMPLES / "mcp_service.py")
         with patch.dict("os.environ", {"RELAI_VERIFIER_TOKEN": TOKEN}):
             self.server = self.module.serve(folder, 0, "notes", host="127.0.0.1")
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -342,7 +333,7 @@ class MCPServiceTest(TaskFixture):
 
 class NoTokenTest(TaskFixture):
     def test_without_a_token_the_journal_is_never_served(self):
-        module = load(EXAMPLES / "mcp_service.py", "example_mcp_service_no_token")
+        module = load_script(EXAMPLES / "mcp_service.py")
         with patch.dict("os.environ", {"RELAI_VERIFIER_TOKEN": ""}):
             server = module.serve(self.task / "environment" / "notes", 0, "notes", host="127.0.0.1")
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -373,12 +364,7 @@ class TaskVerdictTest(TaskFixture):
                 logs = self.tmp / f"logs-{solve}"
                 (logs / "verifier").mkdir(parents=True)
                 with patch.dict("os.environ", {"RELAI_TESTS": str(tests), "RELAI_LOGS": str(logs)}):
-                    sys.path.insert(0, str(tests))
-                    try:
-                        load(tests / "verify.py", f"fixture_verify_{solve}").main()
-                    finally:
-                        sys.path.remove(str(tests))
-                        sys.modules.pop("evaluate", None)
+                    load_script(tests / "verify.py").main()
                 reward = json.loads((logs / "verifier" / "reward.json").read_text())
                 self.assertEqual(reward, {"saved-the-note": 1.0 if solve else 0.0})
                 if solve:

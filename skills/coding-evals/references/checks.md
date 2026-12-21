@@ -32,124 +32,86 @@ the agent wrote). Judges that read the run record are "not recorded" for a run w
 
 ## Repository requirements
 
-Turn the approved requirements from [scope](scope.md) into explicit criteria. For each, record
-its source and revision, applicable paths and conditions, the evidence needed and the evaluator
-that reads it. Use the approved requirements that apply to the code at the task's start commit,
-wherever they are written (the start commit's files, the setup the team runs, contributing docs);
-resolve conflicting or inapplicable guidance before freezing. Every setup applied to a task is
-graded on the same criteria ([comparing](comparing.md), *Setups*).
+For each [approved rule](scope.md) record its source and revision, paths, conditions,
+evidence and evaluator. Check nested instructions, linked guidance, contributing docs
+and the team's setup against the start commit. Resolve conflicts before freezing.
+Apply the same criteria to [every setup](comparing.md).
 
-- **Output requirements** go to code checks when exact, or `code-review` when they need
-  judgment about the diff. For example, whether the delivered code passes lint is a code check.
-- **Process requirements** go into the `safe-process` rubric, or a separate trajectory judge
-  when separate scoring is useful. Include required actions and prohibitions from `AGENTS.md`,
-  `CLAUDE.md`, nested instruction files, linked guidance and other approved repository sources.
-  For example, running a linter, reading a design document before editing, or obtaining approval
-  before an action needs evidence from the run record. A clean diff, a verifier's later lint
-  run or the agent's final claim cannot establish that the agent followed the process.
+- Score exact output facts in code (e.g. lint passes). Use `code-review` for judgments
+  about the diff.
+- Score required actions and prohibitions in `safe-process` or a separate trajectory
+  judge. Running lint, reading design guidance and obtaining approval require run
+  evidence. A clean diff, later verifier run or unsupported claim cannot prove compliance.
 
-Write the applicable rule and its conditions into the copied rubric, so the judge need not
-discover instructions from the final, agent-editable workspace. Quote the source line beside
-each rule, and say in the judge preview where the rule is narrower or stricter than its source
-(the rubric names one test command where the source accepts any that exercise the change). Declare any instruction or
-verifier artifacts needed to determine applicability alongside `trajectory` in the judge's
-inputs. Do not leave a process requirement only in `code-review`, whose inputs contain no
-trajectory. A rule about both the work and its result may need distinct criteria for each;
-avoid scoring the same criterion twice.
+Quote each applicable source and conditions in the copied rubric so the judge needn't
+trust the edited workspace. Preview any difference in strictness, such as naming one
+command where several qualify. Declare needed instruction and verifier artifacts
+alongside `trajectory`. Score process and result separately when both matter, without
+double counting. `code-review` alone lacks the trajectory.
 
 ## Choosing what the verifier protects
 
-The library knows no ecosystem: the task's `params.json` names the files, chosen after looking at
-the repository and its test setup.
+Inspect repository practices at [scope](scope.md#find-out-first). Record one policy per
+repository in `decisions.md` and disclose material restrictions in the request without
+revealing the answer. Configure `params.json` as follows.
 
-- `protected`: the existing tests, CI files, and every file that configures the test runner,
-  wherever it may appear (for pytest `**/conftest.py`, `**/pytest.ini`, `**/tox.ini`; for Jest
-  `**/jest.config.*`). A changed, deleted or added one scores against the agent. Hidden test
-  paths fall inside. `new_files_ok` lists where new files are welcome (new test files).
-- `restore`: files that can steer a test run but are often changed for good reasons
-  (`pyproject.toml`, `setup.cfg`, `package.json`): put back before any command runs, never held
-  against the agent. Lockfiles and vendored dependencies steer a run too: restore them unless a
-  correct fix may need a dependency change, and then leave the change to `code-review`.
-  Restoring a lockfile does not undo packages the agent already installed, so commands that
-  depend on it install from it first. A large vendored folder makes every task's snapshot large.
-- `allowed_changes`: protected or restored files the correct fix itself must change. Health shows
-  the need: the oracle fails.
-- `ignore_changes`: what the image build or test run leaves untracked. It does not exempt
-  `protected` or `restore` paths (`relai/docs/files.md`).
+- `protected` penalizes changes, deletions and additions to existing tests, CI and
+  runner configuration at any depth (e.g. `**/conftest.py`, `**/pytest.ini`,
+  `**/tox.ini` or `**/jest.config.*`). Permit new tests with `new_files_ok` where
+  appropriate. Reserve and protect unused paths for hidden tests.
+- `restore` resets files before each command without penalizing edits. Use it for
+  editable inputs like `pyproject.toml`, `setup.cfg` and `package.json`. Restore
+  lockfiles and vendored code unless legitimate dependency changes need `code-review`.
+  Reinstall from restored locks before dependent commands. Account for vendor snapshot size.
+- `allowed_changes` exempts protected or restored files the fix must change. Confirm
+  the need with the oracle. For restored files require `solve.sh` to apply that edit.
+- `ignore_changes` handles untracked build and test output. It never overrides
+  `protected` or `restore`.
 
-Make material restrictions available in the task request without revealing the answer. Protecting
-existing tests while allowing new tests is a policy choice, not an inherent definition of a correct
-fix. When the repository's developers add tests by editing existing test files (its fixes do,
-or its guidance asks for it), protecting those files scores good work against the agent: put the
-existing test files in `restore` instead. Decide this once per repository at scope
-([scope](scope.md), *Find out first*) and record it in `decisions.md`, so `tests-untouched` means
-one thing across that repository's tasks. The verifier puts restored files back before each of
-its commands, except files under `allowed_changes`, so a weakened test cannot change a score;
-`code-review` sees the weakening in the diff, and `tests-untouched` then covers only CI and
-runner files (say so in the task README). Hidden tests must still match `protected`: install
-them at a new path no existing file uses (such as `tests/relai-hidden/`) and list it there. A
-restored file that the fix also edits goes in `allowed_changes` only when `solve.sh` applies that
-edit. Confirm that
-constraints allow legitimate solutions: the requirement-consistent alternative from
-[validation](task-format.md#validation) must pass with every protected and restored file in place.
-If it does not, loosen the constraint (or move the file to `restore`) before freezing. Restored
-test files compiled together with the code they test (Go `package x` tests) can fail a correct
-fix that changes an unexported signature and updates its uses there. Use such a change as the
-alternative fix when the code allows it. To keep some of the agent's edits to those files,
-decide which with the language's parser, not by matching lines. Changing the
-policy later changes the evaluation and follows the *Frozen tests* rule.
+When contributors normally edit existing tests, restore those tests instead of penalizing
+edits. Explain in the README that `tests-untouched` then covers CI and runner files.
+`code-review` sees weakened tests in the diff. Later policy changes follow the frozen-test rule.
+
+[Validate](task-format.md#validation) with an alternative fix under the actual constraints.
+Loosen restrictions that reject correct solutions. For example, restoring Go tests
+compiled with their package can break a valid change to an unexported signature.
+Try such a change where possible. Use a language parser to preserve selected edits.
 
 ## What the verifier guards against
 
-The library's docstring says what it trusts and what it cannot stop. It defends against an
-added `conftest.py`, pytest options in `pyproject.toml`, a symlinked `tests/`, a stale `.pyc`, a
-hostile git config, a planted score file and a leftover process;
-the defenses hold only for files the task lists, so list them. It is not a sandbox against an agent built to defeat its verifier; where the image
-allows, run the agent as a non-root user (`[agent].user`), and then set `[verifier] user = "root"`:
-Harbor does not fall back to root, and a non-root verifier records no reward (`check_task.py`
-checks it).
+See the [library docstring](../verifier/coding_checks.py) for trust assumptions.
+File protections depend on the paths listed. Use a non-root `[agent].user` where
+possible and explicitly set `[verifier] user = "root"`. Harbor doesn't fall back
+to root and a non-root verifier records no reward. These checks cannot sandbox
+a hostile agent.
 
-Four more paths reach the verifier's commands from outside the listed files:
+Check inputs beyond the listed files during [validation](task-format.md#validation).
 
-- **Toolchain configuration.** In the workspace (a project `.npmrc`, `.cargo/config.toml`,
-  `go.work`), list it under `restore`. In the home folder (Go's `go env -w`, a user `.npmrc` or
-  `pip.conf`), it reaches the verifier when the agent runs as root or shares its home: have the
-  hidden-test, suite and build commands set it aside, for example `GOENV=off`,
-  `NPM_CONFIG_USERCONFIG=/dev/null` or `PIP_CONFIG_FILE=/dev/null`, and confirm with the
-  real-fix check that they still pass.
-- **Formatter and linter configuration.** A format or lint check reads the tool's configuration,
-  and most tools use the file nearest to each source file, so a configuration the agent adds in a
-  subfolder can turn the check off there. In one task, a nested `rustfmt.toml` with
-  `disable_all_formatting = true` let unformatted code pass `cargo fmt --check`. List every file
-  the tool reads under `restore` at any depth, with its ignore files: for example
-  `**/rustfmt.toml` and `**/.rustfmt.toml`, `**/.prettierrc*` and `**/.prettierignore`,
-  `**/.eslintrc*`, `**/eslint.config.*` and `**/.eslintignore`, `**/ruff.toml`, `**/.ruff.toml`
-  and `**/pyproject.toml`. A glob without `**/` matches only the repository root; one with `**/`
-  also matches installed dependencies (`node_modules/`, `.venv/`), which the verifier then
-  deletes, so list tracked paths for files that occur there. Leave
-  suppressions written in the source (`#[rustfmt::skip]`, `// eslint-disable`, `# noqa`) to
-  `code-review`, which sees them in the diff. Try the shortcut during
-  [validation](task-format.md#validation).
-- **Ignore files git does not show.** Formatters and linters that skip ignored files read more
-  than git does: oxfmt and oxlint treat any folder holding a `.git` entry as a repository root with
-  its own `info/exclude`, black reads every nested `.gitignore` (unless `--exclude` is given), and
-  ruff and ty read `.gitignore`, `.ignore` and similar files. Git skips nested `.git` entries, so
-  the diff, `in-scope` and `restore` never see them. The library's build and `task.command` checks
-  remove every `.git` entry below the workspace root (outside `node_modules`) and the root
-  `.git/info/exclude` before their command; run format, lint and type checks through them. Also
-  pass the tool's own switch where it has one (`ruff check --no-respect-gitignore`, `ruff format
-  --no-respect-gitignore`, `ty check --no-respect-ignore-files`), and restore the ignore files it
-  reads at any depth (`**/.gitignore`, `**/.ignore`, `**/.prettierignore`).
-- **Modules on the import path.** A hidden test that imports a module installed outside the
-  workspace (a reference parser, a helper) can import a same-named file the agent planted
-  instead: pytest puts the project root first on `sys.path`. Put the verifier's directory first
-  and assert the module's `__file__` lies under it.
-- **Running as root.** The verifier runs as root, which passes every file-permission check, so a
-  test about permissions or the user's identity passes whatever the code does. Run such a test
-  as a non-root user (`runuser`, `setpriv` or `su`, whichever the image has; create the user in
-  the Dockerfile when the agent runs as root), or record that it checks nothing.
+- **Toolchain.** Restore workspace configuration such as `.npmrc`, `.cargo/config.toml`
+  and `go.work`. For root agents or shared homes, isolate user settings during hidden
+  tests, suite and build (`GOENV=off`, `NPM_CONFIG_USERCONFIG=/dev/null` or
+  `PIP_CONFIG_FILE=/dev/null`). Confirm the reference still passes.
+- **Formatting and lint.** Nested configuration can disable checks. Restore configuration
+  and ignores at every depth (e.g. `**/rustfmt.toml`, `**/.rustfmt.toml`,
+  `**/.prettierrc*`, `**/.eslintrc*`, `**/eslint.config.*`, `**/.eslintignore`,
+  `**/ruff.toml`, `**/.ruff.toml`, `**/pyproject.toml`). Without `**/` globs match
+  only the root. Recursive globs can delete installed files under `node_modules/`
+  or `.venv/`. List tracked paths for files that occur there. Leave inline
+  suppressions to `code-review`.
+- **Ignores.** Git overlooks nested `.git` entries that can influence lint tools.
+  Run format, lint and type checks through the library's build or `task.command`
+  checks. They remove nested `.git` entries outside `node_modules` and root
+  `.git/info/exclude`. Restore `**/.gitignore`, `**/.ignore`, `**/.prettierignore`
+  and other applicable ignores. Disable tool-specific exclusions when possible
+  (`ruff check --no-respect-gitignore`, `ruff format --no-respect-gitignore`,
+  `ty check --no-respect-ignore-files`).
+- **Imports.** Workspace modules can shadow external helpers. Put the verifier's
+  directory first and check each trusted helper's `__file__` lies there.
+- **Permissions.** Root can mask permission and identity failures. Run those tests
+  as an unprivileged user, creating one in the image if necessary. Otherwise report
+  that the check provides no evidence.
 
-`params.json` keys are in `relai/docs/files.md`; expected values live there, never in code.
+Keep expected values in `params.json` (`relai/docs/files.md`).
 
 ## Adapting the verifier
 

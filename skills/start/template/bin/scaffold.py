@@ -1,46 +1,23 @@
 #!/usr/bin/env python3
-"""Write the files of a coding task that follow from a screened candidate and its repository profile.
+"""Build coding tasks from a repository profile and screened candidates or preselected fixes.
 
-Usage:
-  python3 relai/bin/scaffold.py <repo key> (<candidate id> ... | --batch FILE ... --selection WHO REASON)
-          (--like relai/tests/<task> | --verifier DIR)
-          [--id TASK_ID] [--jobs N] [--shared-history] [--reuse-control ID ...] [--inputs FILE] [--judges-from TOML]
+Supply candidate ids from records/eval/screening/<key>.json or use --batch FILE ...
+with --selection WHO REASON. Selection records an existing decision. Scoring approval
+and freeze come later. See docs/files.md for batch designs and shared inputs.
 
---batch takes preselected ranges, designs and inputs together (docs/files.md). --selection records
-the existing task selection only. This command does not approve scoring or freeze tasks.
+Each new tests/<task id>/ gets a workspace with history and leak checks, a reference
+patch and solution, verifier files, protected snapshot, task metadata, controls and
+request and evidence files. A failed task does not stop the rest of a batch.
 
-Normally it reads the candidate from relai/records/eval/screening/<key>.json (screen.py) and the profile from
-relai/repos/<key>/profile.toml, and writes relai/tests/<task id>/ (default id: <key>--<candidate id>), which
-must not exist yet. Given several candidates, it writes one task for each and goes on past one it cannot write:
+Choose one source for shared setup:
+  --like TASK      Reuse commands, globs, verifier, judges, limits, evaluators and
+                   first_command. Validate reused patch controls on the new tree.
+  --verifier DIR   Start with coding_checks.py and test.sh. The profile supplies
+                   the test suite and protected globs. Add any other checks.
 
-  environment/repo.bundle   the start commit and its ancestors, as refs/heads/main.
-  environment/Dockerfile    the profile's image (or its Dockerfile), [env], the clone, the HEAD check, the
-                            install as the profile's user, then the leak guards: the start commit is present,
-                            and the fix commit and each blob the fix adds or changes are absent.
-  solution/                 fix.patch (the fix's changes outside its test files) and solve.sh.
-  tests/hidden/             the fix's test files that the profile's replay_globs match, mapped to their own
-                            paths, with the profile's replay command as hidden_tests.command.
-  tests/                    coding_checks.py and test.sh, params.json, verify.py, protected/ and its manifest.
-  task.toml                 the commits, fix date, origin and the profile's digest.
-  controls/controls.json    first_command and any explicitly reused controls.
-  instruction.md, README.md the recorded design or placeholders, with a table of
-                            the candidate's recorded fairness cases (screen.py case).
-
---like copies what tasks from one repository share from a task you have already validated: params.json's
-commands and globs, verify.py, the judges' rubrics, the verifier files, task.toml's limits and evaluators, and
-controls.json's first_command. So a repair made to that task's shared setup reaches the next task. Without
---like, give --verifier (the coding-evals skill's verifier/ folder); the task then gets the hidden tests,
-the profile's `test` command as the suite when it has one, and the profile's test_globs as protected files,
-and you add the other checks.
-
-Use screen.py design to supply task-specific fields. With --like, --reuse-control ID copies the
-named control and checks its patch against the new tree. Validate it again in the task.
---inputs takes per-candidate hidden tests, globs, profile checks and control edits, with optional $shared
-defaults for a batch (docs/files.md).
---judges-from imports just the judge definitions and rubrics for a new setup.
-By default the hidden tests are the fix's tests unchanged. Read them as the
-coding-evals skill says (sources.md, *Read the fix's tests*) before relying on them. It reads the source
-repository through relai/work/screening/<key>/repo.git and never changes it, and calls no model.
+Review the hidden tests before relying on them. By default these are the fix's files
+matching replay_globs, with the profile's replay command. Scaffolding reads the local
+Git copy in work/screening/<key>/repo.git, leaves the source unchanged and calls no model.
 """
 
 from __future__ import annotations
@@ -61,7 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import REPO_KEY_RE, declared_evaluators, fail, load_controls, is_test_path, load_json, load_profile, profile_digest, relai_root
 from _history import History, advance, apply_increment, checkout_layers, git, link
-from controls import warn_contention
+from _engine import warn_contention
 from repo_profile import source_repo
 from screen import PATCH_OPTIONS, add_range, candidate_range, find, record, set_design, set_verdict, test_globs
 

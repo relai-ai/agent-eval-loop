@@ -1,16 +1,8 @@
 """Offline regressions for evaluator errors and historical score interpretation."""
-import importlib.util
 import json
 import unittest
 
-from helpers import EXAMPLES, Repo, harbor_job, harbor_trial
-
-
-def evaluate_module():
-    spec = importlib.util.spec_from_file_location("relai_evaluate", EXAMPLES / "evaluate.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from helpers import EXAMPLES, Repo, harbor_job, harbor_trial, load_script
 
 
 class ScoreEvidenceTest(unittest.TestCase):
@@ -37,7 +29,7 @@ class ScoreEvidenceTest(unittest.TestCase):
         path.write_text(json.dumps({**json.loads(path.read_text()), **values}))
 
     def test_check_exception_invalidates_an_assigned_score(self):
-        results = evaluate_module().Results()
+        results = load_script(EXAMPLES / "evaluate.py").Results()
         with results.check("looks-up-order"):
             results.score("looks-up-order", 1.0, "looked up")
             raise RuntimeError("late evaluator failure")

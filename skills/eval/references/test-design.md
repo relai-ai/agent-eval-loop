@@ -1,245 +1,181 @@
 # Designing a test
 
-How to design each test for the `eval` skill, whose Rules bind; this adds the method.
+Apply the [eval rules](../SKILL.md#rules). [Measure](measure.md) covers running and scoring.
 
 ## Rules
 
-- Reuse the selected integration (`relai/harness/` when used). A test adds its scenario, inputs
-  and evaluators; shared execution behavior stays in the integration. If it cannot support the
-  test, repair it under [harness](harness.md) and rerun its smoke test (`relai/harness/smoke/`
-  when used). Never use the smoke test as an agent-quality eval.
-- Use a behavior-class scenario for a general expectation and an exact instance when the request,
-  trace or value itself is the point.
-- From a failed run plus feedback: keep the original input faithful and put the lesson in the
-  evaluators.
-- Score whole turns, not just the last message.
-- **Missing deliverables and prohibitions** (the one home of this rule): a required deliverable the
-  agent did not produce scores the minimum. A pure prohibition is met by doing nothing, so an empty
-  reply may pass it; show it can fail on a synthetic violating example instead.
-- When the recording lacks the structure a check reads, let the check raise (an error), never
-  score it as zero.
-- When behavior depends on a user's response, use an interaction channel matching real use.
-  Script fixed decisions; use a simulated user when replies must respond to the question.
-  Check valid alternative paths, including proactive answers, against the user's goal and the
-  intended challenge. Do not require an incidental dialogue sequence when equivalent behavior
-  exercises the same challenge. If the challenge was not exercised, report that limit rather
-  than treating completion alone as evidence of the capability.
-- Run and score tests as [eval: measure](measure.md) describes.
+- Add only scenario, inputs and evaluators to each test. Keep shared execution in the
+  integration (`relai/harness/` when used). For missing capabilities,
+  [repair the harness](harness.md#repairing) and rerun its smoke test. Smoke checks
+  establish integration health only.
+- Use a behavior class for general expectations. Preserve the exact instance when the request,
+  trace or value matters. For failed runs with feedback, keep the input faithful and put
+  the lesson in the evaluators.
+- Score whole turns. Missing recording structure raises an evaluator error.
+- **Missing deliverables and prohibitions.** A missing required deliverable scores the minimum.
+  Silence can satisfy a pure prohibition. Show the check can fail on a synthetic violation.
+- Match real interaction. Script fixed user decisions and simulate replies that must adapt
+  to the question. Accept equivalent paths, including proactive answers, that meet the goal
+  and exercise the challenge. Report any untested capability even if the task succeeded.
 
 ## Ask the user
 
-- When the target, expected outcome or how to evaluate it is still ambiguous after reading the
-  code, requirements and prior decisions, including a proposed criterion's applicability. Batch related
-  questions in manageable groups, recommendation first, with each independent decision in a
-  separate prompt or labeled row, as the
-  [shared user-interaction guidance](../../start/template/README.md#working-with-the-user) describes.
-- Whether an ambiguous change request updates an existing test or needs a new one.
+After checking code, requirements and prior decisions, [ask](../../start/template/README.md#working-with-the-user)
+about remaining ambiguity in the target, expected outcome, grading method, criterion
+applicability or whether a change needs a new test.
 
 ## Approach
 
 ### Choosing code or a judge
 
-Ask of each criterion: could two correct replies differ in how they satisfy it?
-
-- **Code** when the answer is no: a fact a program can decide with certainty from the recording
-  or exported state. Tool calls and their arguments, the order of steps, a state change (a record
-  written, a file edited), a JSON shape or field value, a required literal, an exact number.
-  Code is deterministic, free and repeatable, so prefer it whenever it can decide the criterion.
-- **A judge** when the answer is yes: meaning that a correct reply can express in many ways.
-  Refusing or redirecting, explaining, tone and helpfulness, whether a claim in prose is correct,
-  whether an answer is equivalent to an expected one. A keyword list or regex cannot cover every
-  valid phrasing, however complete it looks.
-- Code may match the agent's text only for a literal the applicable requirement specifies (an id,
-  a code, a fixed phrase). Derive the match boundary and any permitted normalization from that
-  requirement; a required whole response cannot be checked by substring alone.
-- Never use a judge for a fact code could check: it adds noise and cost to something certain.
-- Split a criterion with both parts. "Looks up the order and explains the refund window" is a
-  code evaluator for the lookup and a judge for the explanation, so either failure shows on its
-  own.
-- When the outcome lives in exported state rather than the reply (a database row, a mock call),
-  check the state with code, not the agent's description of it.
+- Use code for facts the recording or state settles, including tool arguments, step order,
+  database changes, edited files, JSON shape and exact numbers. Check state directly instead
+  of accepting the agent's description.
+- Match text only for required literals such as IDs or fixed phrases. Derive boundaries and
+  normalization from the requirement. A substring cannot establish a whole-response match.
+- Use judges for meaning across valid phrasings, including refusals, explanations, tone,
+  correctness of prose claims and equivalent answers. Keyword lists and regexes miss variants.
+- Split mixed criteria. For "looks up the order and explains the refund window", code checks
+  the lookup and a judge checks the explanation.
 
 ### Execution cost
 
-Consider the expected repeated cost of agent execution and grading before committing to a test
-portfolio. Use representative records or an authorized pilot and the
-[shared resource policy](../../start/template/README.md#resources-and-expectations).
-Reuse deterministic processing and shared evidence extraction where useful. Separate criteria
-need distinguishable scores and feedback, but need not duplicate model work. Use only relevant
-judge context when meaningful pass/fail examples validate that reduction; retain inspectable
-source evidence. Efficiency changes must preserve measurement meaning or follow controlled repair.
+Estimate repeated execution and grading costs before committing to a portfolio. Use prior
+records or an authorized pilot under the [resource policy](../../start/template/README.md#resources-and-expectations).
+Share processing, evidence extraction and model work while keeping distinct scores and feedback.
+Validate reduced judge context on meaningful passes and failures. Keep source evidence
+inspectable. Changes in measurement meaning require controlled repair.
 
 ### Choosing what to evaluate from a run and feedback
 
-For each criterion, identify the intended behavior, its requirement source and when it applies.
-Use existing rubric text, metadata or links to the task, policy, interface contract or approved
-evaluation objective; no separate requirement document is needed. Distinguish facts used to check
-correctness from facts the agent must communicate or act on. A fixture, reference answer or prior
-trace alone does not establish an obligation. A grader's feedback can suggest a criterion but
-cannot establish its own authority.
+Identify each criterion's source and applicability in existing rubrics, metadata or links to
+the task, policy, interface contract or approved objective. Facts used to verify correctness
+need not be communicated or acted upon. A trace, fixture, reference answer or grader suggestion
+alone cannot establish an obligation.
 
-Sort the dimensions the log and feedback suggest:
+- **Established.** Cover applicable requirements and user decisions without asking again.
+  Explain what the recording cannot show.
+- **Candidate.** Investigate suggested expectations with unclear authority or applicability.
+  Raise consequential [open questions](../../start/template/README.md#working-with-the-user).
+  Keep them out of mandatory passing conditions until settled.
+- **Unsupported.** Omit checks lacking a reliable basis.
 
-- **Established**: an applicable requirement or the user's decision supports it. Cover it, or say
-  why the recording cannot show it. Reuse established requirements without asking again.
-- **Candidate**: the log or feedback suggests a useful expectation whose authority or applicability
-  remains ambiguous. Investigate the sources, then ask about consequential unresolved choices.
-  Keep consequential unresolved expectations as
-  [open questions](../../start/template/README.md#working-with-the-user) until settled; do not use
-  them as mandatory passing conditions.
-- **Unsupported**: there is no reliable expected behavior or source of truth. Do not evaluate it.
-
-Keep distinct confirmed criteria in separate evaluators, so one failure cannot hide behind
-another. Do not turn wording or values that only happen to appear in the log into exact checks,
-and handle changing expected values under [validity across runs](#validity-across-runs).
+Keep confirmed criteria separate. Avoid exact checks for incidental wording or values.
 
 ### Validity across runs
 
-Apply the shared [reproducible-task rule](../../start/template/README.md#fixed-rules).
-Identify dependencies that could change the scenario's meaning, correct answer or claimed
-challenge between trials, such as time, policy revisions, external data or service behavior.
-Record relevant assumptions and how they are controlled or checked in the existing scenario
-and integration records; no separate artifact is required.
+Follow the [reproducible-task rule](../../start/template/README.md#fixed-rules). In scenario
+and integration records, identify dependencies that could change meaning, correctness or
+difficulty across trials, including time, policy, external data and service behavior. Document
+how you control or check each relevant assumption.
 
-For time-dependent cases, inspect where the agent learns the time, including runtime prompts,
-the operating system and tools. Establish the relevant time zone and reference time for each
-trial. Keep prompts, fixtures, simulated users and evaluators consistent with that choice.
-Preserve relationships such as an event being past, a deadline being actionable or a holiday
-changing an answer. Relative dates alone do not establish them: Wednesday this week is still
-in the future on Monday.
+For time-sensitive cases inspect runtime prompts, OS clocks and tools. Establish the reference
+time and zone per trial. Align prompts, fixtures, simulated users and graders. Check that past
+events have happened, deadlines remain actionable and holidays affect the answer. On Monday,
+"Wednesday this week" still lies ahead.
 
-Investigate feasible approaches before recommending one:
+Investigate feasible strategies.
 
-- Generate scenarios relative to actual time when the agent retains its normal clocks.
-  Instances can differ in difficulty, so validate the relationships that make the probe useful.
-- Control relevant time sources when the integration can demonstrate consistent time without
-  violating the agreed operating conditions. Mocking one service's clock does not establish
-  control of the agent's other clocks.
-- Keep fixed dates for an explicitly historical scenario when that preserves the intended task.
-- Retain a validity window when the intended scenario genuinely requires it, with the guard and
-  reporting required by the shared rule. Documentation alone does not enforce the restriction.
+- With normal clocks, generate cases relative to actual time. Verify relevant relationships
+  and account for difficulty differences across instances.
+- Control clocks only when the integration demonstrates consistency under agreed conditions.
+  Mocking a service clock leaves other clocks unverified.
+- Keep fixed dates for explicitly historical tasks when faithful.
+- For necessary validity windows, guard each trial and report invalid attempts under the
+  shared rule. Check before spending where possible.
 
-At the existing harness or scenario checkpoint, surface uncovered choices that materially
-change realism, coverage, participant compatibility, maintenance effort or cost. Use the shared
-[user-interaction guidance](../../start/template/README.md#working-with-the-user): present the
-evidence, feasible alternatives, consequences and a recommendation; carry prior decisions forward
-and pause only dependent work. Recording a choice does not replace asking about it.
+At the harness or scenario checkpoint, [resolve uncovered choices](../../start/template/README.md#working-with-the-user)
+affecting realism, coverage, compatibility, upkeep or cost. Recommend a strategy with evidence
+and tradeoffs. Carry earlier decisions forward and pause only dependent work.
 
-Derive changing expected answers from the instantiated scenario and give judges those facts
-through their declared evidence inputs ([Scores](../../start/template/docs/files.md#scores)).
-Keep hidden keys outside the evaluated agent's readable boundary. A rubric should explain how
-to use the facts rather than embed a stale answer or independently interpret today's date.
+Derive changing answers from the instantiated scenario. Pass facts through declared
+[hidden judge evidence](../../start/template/docs/files.md#scores) outside the agent's reach.
+Explain their use in the rubric. Avoid stale keys and asking judges to infer today's date.
 
-In grader preview, choose contrasting conditions that could break the relevant assumptions.
-For calendar cases these may be weekday, month or year boundaries, holidays, or daylight-saving
-changes when relevant. Check correct alternatives, failures and shortcuts against the affected
-evaluators under those conditions. A correct answer remaining correct does not establish that
-the claimed challenge remains exercised. Choose effort by consequences and uncertainty; use
-deterministic fixture and evaluator checks where sufficient. An offline time override does not
-prove control of the evaluated agent's clocks during real execution.
+Preview correct alternatives, failures and shortcuts under conditions that could break an
+assumption, such as weekday, month, year, holiday or daylight-saving boundaries. Verify the
+affected check still rejects shortcuts even when correct answers pass. Scale effort to risk
+and uncertainty. Use deterministic checks where sufficient. Offline time overrides cannot
+prove control of live agent clocks.
 
-Repair existing tests through the *Frozen tests* rule. Check whether a proposed repair changes
-coverage: company closures can exercise counting around closures while omitting public-holiday
-knowledge. Preserve earlier evidence and disclose such differences before making comparisons.
+Follow the frozen test rule for repairs. Preserve earlier evidence and disclose coverage
+changes before comparing results. Replacing a public holiday with a company closure can
+preserve business-day counting while losing public-holiday lookup.
 
 ### Checking compatible criteria
 
-During design and grader preview, compare overlapping criteria against their sources and the
-scenarios where they apply. Different scores for distinct dimensions can be valid; a conflict
-arises when applicable criteria demand incompatible behavior or interpret the same requirement
-inconsistently. Resolve discrepancies using established authority and recorded decisions.
+During design and preview, compare overlapping criteria in their applicable scenarios.
+Distinct dimensions can score differently. Resolve incompatible demands and divergent readings
+of one requirement against authoritative sources and decisions. For frozen graders, preserve
+original results and follow controlled repair.
 
-When a consequential ambiguity remains, ask the coding agent's user with the conflicting
-expectations, their consequence and a recommendation, following the
-[shared question timing](../../start/template/README.md#working-with-the-user). Ask immediately
-when valid scoring or acceptance depends on the answer; otherwise raise it at the next review
-checkpoint, before freezing or relying on the affected measurement. Pause only dependent work.
-Existing frozen evaluators require controlled repair; preserve their original results.
+[Ask](../../start/template/README.md#working-with-the-user) about consequential ambiguity
+with conflicting expectations, consequences and a recommendation. Ask immediately if scoring
+or acceptance depends on it, otherwise at the next review before freezing or relying on the
+measurement. Continue independent work.
 
-Calibrate the relevant overlapping evaluators on the same examples. Choose contrasts that could
-expose a defect: correct behavior omitting optional facts, a valid alternative path, or apparent
-task success that violates a consequential requirement. Check required literals at their actual
-match boundaries. Include tool arguments and downstream summaries when the criterion covers
-them, and verify that cited evidence supports the verdict. Hidden verification facts can establish
-outcomes, but do not make unobserved information something the agent should have known. Missing
-evidence or an unexercised challenge must remain distinguishable from a violation.
+Calibrate overlapping checks on the same examples. Try a valid omission of optional facts,
+an alternative path and apparent success violating a requirement. Check literal boundaries.
+Include relevant tool arguments and downstream summaries. Verify cited evidence supports
+the verdict. Hidden facts can establish outcomes without proving what the agent knew.
+Distinguish violations, missing evidence and untested challenges.
 
 ### Feedback the agent's owner can act on
 
-Follow the shared [feedback contract](../../start/template/docs/files.md#feedback) for code checks
-and judges. Make requirement sources available in the evaluator's inputs or packaged rubric;
-a link the grader cannot access is insufficient context.
+Follow the [feedback contract](../../start/template/docs/files.md#feedback) for code and
+judges. Supply requirement sources in accessible inputs or packaged rubrics.
 
 ### Reusable code evaluators
 
-Keep the values a code evaluator expects (tool names, arguments, required fields, literals,
-expected answers) in a data file under `tests/`, such as `tests/params.json` read relative to the
-evaluator, not as constants in its code. Another test of the same shape can then reuse the code.
+Read expected tool names, arguments, fields, literals and answers from data under `tests/`,
+such as `tests/params.json` relative to the evaluator. Keep code reusable across tests.
 
 ### Hard cases that test the risk
 
-- Start from open wiki risks (`proposed`, `admitted` or `refined`), highest priority first by the
-  the `discover` skill's ratings, or from where the agent's code looks fragile. Record a new risk as the *Risks* section of [discover: wiki-rules](../../discover/references/wiki-rules.md) describes (where to look,
-  no duplicates or re-proposals) before building for it.
-- Make two separate judgments: is the risk worth probing, and is this test a valid probe of it?
-  A worthwhile risk with a flawed test means revising the test; a weak risk is retired. A badly
-  built test is never evidence against the risk.
-- Look for concrete failure boundaries: ambiguous inputs, adversarial phrasing, conflicting
-  instructions, state transitions, error paths, unsafe assumptions, malformed or extreme values,
-  ordering and concurrency, partial dependency failures, and regressions seen in earlier runs.
-- Do not repeat an existing test or one the user rejected. Propose a harder variant of an existing
-  test only when you can say what makes it materially harder. Propose fewer cases rather than
-  filler.
-- Before building, write down what passing looks like, what failing looks like, the condition
-  that triggers the risk, and what would make the probe invalid (a trial refusing an action, a
-  scenario the agent cannot reach).
-- Name the criteria whose failure *is* the risk's observable failure, and give each its own
-  evaluator where you can. The risk is confirmed only when one of those evaluators fails; a
-  failure caught by another evaluator, or one with a cause the risk excludes, does not confirm it.
-- After the first real run, record the probe on the risk's wiki page (test, date, outcome) and
-  update its status: `confirmed` when it triggered, `refined` when it did not trigger. An
-  inconclusive probe leaves the status unchanged; fix the probe.
+- Prioritize open wiki risks (`proposed`, `admitted`, `refined`) by discovery ratings or
+  investigate fragile code. [Record new risks](../../discover/references/wiki-rules.md#risks)
+  before building.
+- Assess the risk's value separately from probe validity. Retire weak risks and repair flawed
+  tests. A flawed probe cannot disprove a risk.
+- Look for ambiguity, adversarial inputs, conflicting instructions, transitions, errors,
+  unsafe assumptions, extreme or malformed values, ordering, concurrency, partial outages
+  and past regressions.
+- Skip duplicates and rejected tests. Explain what makes a harder variant materially harder.
+- Identify observable failures specific to the risk, each with a distinct evaluator where
+  feasible. Only those failures can confirm the risk. Rule out excluded causes.
+- After the first real run, [record the probe and update risk status](../../discover/references/wiki-rules.md#risks).
 
 ### Proposing a test
 
-For scenario approval, write each proposed test's full design to the scenarios file: its source (a risk, a
-requirement, the user's feedback on a run, a triage gap with how many real runs it stands for, a
-compound of named signals or tests, or a harder rung of an existing test); the risks and
-requirements it covers; the scenario, naming the real data it uses; relevant operating conditions
-and intended difficulty; what passing and failing look like; its opposite-direction partner, if
-any; its split; and what would make the probe invalid, including relevant changing dependencies
-and how they are controlled or checked under [validity across runs](#validity-across-runs).
-Link to the agreed purpose, selection and outcome priorities in the existing records, explaining
-how this case contributes. Also state:
+Before construction, record each design in the [scenario file](../SKILL.md#approve-the-scenarios).
 
-- **The mechanism:** for a failure or difficult probe, why the source failed or the risk is
-  plausible, and evidence that this scenario can trigger it. For ordinary coverage, state the
-  behavior exercised without inventing a failure mechanism. Narrow unsupported coverage claims.
-- **The shortcut:** a strategy that skips required behavior or a claimed risk trigger, and why
-  the affected evaluator fails it. The grader preview scores it ([eval](../SKILL.md), *Preview
-  the graders before freezing*). A cheap correct solution is valid; do not add artificial
-  difficulty simply to make it fail.
+- Link the agreed purpose, selection and priorities. Explain the case's contribution and
+  source, including real run counts for triage gaps or named inputs for compound cases.
+- Name covered risks and requirements, real data, operating conditions, intended difficulty,
+  trigger, pass and fail outcomes, opposite-direction partner if any, and split.
+- Identify invalidating conditions such as a blocked action or unreachable scenario. Include
+  [changing dependencies and checks](#validity-across-runs).
+- **Mechanism.** For failures or difficult probes explain why the source failed or risk is
+  plausible and how evidence shows this scenario can trigger it. For ordinary coverage name
+  the behavior. Narrow unsupported claims.
+- **Shortcut.** Describe a strategy skipping required behavior or a claimed trigger and why
+  the affected check rejects it. [Preview it](../SKILL.md#preview-the-graders-before-freezing).
+  Preserve cheap correct solutions.
 
-When the request calls for coverage of a defined set of behaviors or findings, account for each
-within the agreed scope with a scenario that exercises it and an observable passing/failing
-distinction, or explain the remaining gap. For prioritized or exploratory requests, match the
-selection and detail to the requested outcome. Group related behaviors when their distinctions
-remain clear.
+For defined coverage, map each in-scope behavior or finding to a scenario and observable
+pass/fail distinction or explain the gap. Group only distinguishable behaviors.
+For exploratory or prioritized requests, match selection and detail to the goal.
 
 ### Updating a test
 
-Classify the request before editing: a correction of how the test checks (same evaluators,
-better verifier), an extension of the same behavior, a change of intent, or something unrelated.
-Unrelated work is a new test. Keep the test's id and every case the change does not touch, and
-follow the *Frozen tests* rule.
+Distinguish verifier corrections, extensions, changed intent and unrelated work. Give
+unrelated work a new test. For updates keep the ID and unaffected cases and follow the
+frozen test rule.
 
 ### Tests on an earlier revision of code
 
-When the agent works on a codebase and the test needs it at an earlier revision:
-
-- Give the trial a Git bundle of that revision and its ancestors only. Later commits would leak
-  the fix; a raw tree with a fresh repository leaves the agent no history.
-- Install the toolchain that revision pins (toolchain files, lockfiles, CI configuration), or the
-  release current at its commit date when it pins nothing, first on the agent's `PATH`.
-- Record the checks that already fail at that revision under `tests/`, so evaluators do not blame
-  the agent for them. If the revision cannot build in a trial, choose another.
+- Bundle only the target Git revision and its ancestors to preserve history without leaking fixes.
+- Put the toolchain pinned by that revision's files, locks or CI first on `PATH`. Without
+  a pin use the release current on the commit date.
+- Record pre-existing failures under `tests/` to avoid blaming the agent. If the revision
+  cannot build in a trial, choose another.

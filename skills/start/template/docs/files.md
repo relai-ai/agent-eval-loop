@@ -1,15 +1,13 @@
 # File contracts
 
-The formats the checkers, the board and other coding agents rely on. The rules and terms they
-serve are in `../README.md`.
+See [the project README](../README.md) for rules and terms.
 
 ## `relai.toml`
 
-The judge/triage provider fields below describe the shipped example's implemented APIs, not a
-closed list of valid integrations. Reuse a suitable project provider; adapt or replace the example
-for other APIs while preserving the score/error, redaction, usage and data-authorization contracts.
-Record that integration's configuration in project conventions rather than inventing a universal
-provider registry. Secret values stay in the project's credential mechanism or `.env`, never here.
+The example judge and triage scripts support the APIs below. Reuse a suitable project
+provider or adapt the examples. Preserve scoring, error reporting, redaction, usage
+and data authorization. Follow project configuration conventions. Keep secrets in
+the project's credential store or `.env`.
 
 ```toml
 [target]
@@ -103,11 +101,10 @@ Invalid runner kinds or isolation values are errors.
 
 ## A test: `tests/<id>/task.toml`
 
-A task with this shared metadata table. Harbor uses its full task format; native runners keep
-what their integration needs alongside the metadata. A test's identity is its path relative to
-`relai/` (`tests/<id>`, `benchmarks/<id>/cases/<case id>`), which `freeze.py` and `summarize.py`
-use. A wrapped benchmark's cases are `benchmarks/<id>/<case id>` in `summarize.py`, pinned by
-commit.
+Use the shared metadata below with Harbor's full task format or your native runner's
+fields. `freeze.py` and `summarize.py` identify tests by path relative to `relai/`
+(`tests/<id>` or `benchmarks/<id>/cases/<case id>`). For wrapped benchmarks,
+`summarize.py` uses `benchmarks/<id>/<case id>` pinned by commit.
 
 ```toml
 [metadata.relai]
@@ -136,18 +133,16 @@ max_score = 1.0
 levels = [0.0, 0.5, 1.0]             # optional: the only scores allowed, from min_score to max_score
 ```
 
-`levels` lists the scores a rubric names (full marks, partial credit, none). A score between
-them is an evaluator error, never a score: the example judge is told the levels and rejects other
-replies, and `check_task.py` and `summarize.py` treat an off-level score like one outside the
-bounds. Declare levels when the rubric's criteria are discrete; adding them to a frozen test is a
-measurement change under the *Frozen tests* rule. `judge.py` then lists the stored results that are
-off the new levels and keeps them until you rerun it with `--rejudge-stale`, which calls the model.
+Declare `levels` for discrete rubrics. The example judge requests only those scores.
+The judge, `check_task.py` and `summarize.py` treat any other score as an evaluator error.
+Adding levels to a frozen test changes the measurement (see [Frozen tests](../README.md#fixed-rules)).
+`judge.py` lists and retains stored scores outside the new levels until `--rejudge-stale`
+calls the model again.
 
 ### An agent-neutral coding task
 
-A coding task any coding agent can run (the `coding-evals` skill): Harbor installs the
-agent, so the task brings only the workspace and the checks, and needs no harness. Beside the table
-above it declares:
+Harbor installs the coding agent. Supply the workspace and checks without a harness.
+Add these fields to the shared metadata.
 
 ```toml
 [agent]
@@ -188,16 +183,16 @@ trajectory = true                    # a code check that reads the run record: "
 # ...
 ```
 
-Its `tests/` holds `test.sh` and `coding_checks.py`, the plugin's verifier (or a recorded adaptation that keeps its guarantees), a
-`verify.py` that calls one check per code evaluator, and the judges' rubrics; `solution/solve.sh`
-applies the reference fix. The verifier shares the agent's container and trusts only what arrives
-with `tests/`:
-`params.json` (with the start commit and the manifest of `tests/protected/`), the protected
-snapshot and the hidden tests. Beside the score files it writes `/logs/verifier/diff.patch` and
-`facts.json` for judges. `check_task.py` checks the leak guards and this layout. Without a
-trajectory, evaluators that need one are "not recorded" and left out of the pass rule.
+`solution/solve.sh` applies the reference fix. `check_task.py` checks the layout
+and leak guards. The verifier shares the agent's container and trusts only `tests/`.
 
-`tests/params.json`, read by `coding_checks.py`:
+- Include `test.sh` and `coding_checks.py` or a recorded adaptation preserving their
+  guarantees. `verify.py` calls one check per code evaluator.
+- Include judge rubrics, hidden tests, the `tests/protected/` snapshot and `params.json`.
+- The verifier writes scores and two judge inputs under `/logs/verifier/`,
+  `diff.patch` and `facts.json`. See [Scores](#scores) for missing trajectories.
+
+`coding_checks.py` reads these fields in `tests/params.json`.
 
 | Key | Value |
 | --- | --- |
@@ -220,10 +215,9 @@ Missing params or hidden files are errors: the task itself is broken.
 
 ### A repository profile
 
-`repos/<key>/profile.toml` records what every coding task built from the repository `<key>` of
-`[coding_evals].repos` shares, so a defect in the shared setup is found and fixed once.
-`repo_profile.py <key>` checks it, and `screen.py replay` uses it. It describes the repository,
-never one task: a task's own `environment/` and `tests/params.json` stay complete in the task.
+Put shared setup for a `[coding_evals].repos` entry in `repos/<key>/profile.toml`.
+`repo_profile.py <key>` checks it and `screen.py replay` uses it. Each task still
+needs a complete `environment/` and `tests/params.json`.
 
 ```toml
 image = "python:3.12-bookworm"       # a pinned base image with git; or dockerfile = "Dockerfile", a file beside this one
@@ -359,10 +353,9 @@ After a partial build, retry just the missing tasks. Inspect and validate the re
 
 ### Prepared task inputs
 
-To avoid editing each scaffold and rebuilding its snapshot, supply reviewed inputs at creation.
-Pass `--inputs FILE` to `scaffold.py` with a scratch JSON object keyed by candidate id.
-Put common fields under `$shared`. Task fields override shared values, except that controls
-from both lists run. Supply an object for each candidate. Each field is optional.
+Pass reviewed inputs to `scaffold.py --inputs FILE` before it builds the snapshot.
+Use a scratch JSON object with an entry per candidate. Fields are optional. Task values
+override `$shared` except for controls, which combine both lists.
 
 ```json
 {
@@ -385,46 +378,42 @@ from both lists run. Supply an object for each candidate. Each field is optional
 }
 ```
 
-`hidden` replaces the upstream tests with a map of workspace paths to test text. The profile's
-replay command runs those files. Check the assertions and imports at the new paths. The three
-glob lists and optional `git_fixtures` replace the corresponding verifier settings before the snapshot. Keep allowed
-edits in the design's `scope`. Each control uses the normal control fields with `edits` instead
-of a patch. Each edit replaces one unique literal in a tracked UTF-8 file, in order, starting
-after the reference fix when `solve` is true. Use `"expect": "full"` for a control that must
-earn the maximum on every code check. Inspect and run the generated patches.
+- `hidden` replaces upstream tests with workspace paths mapped to test text. The
+  profile's replay command runs them. Check assertions and imports at the new paths.
+- The three glob lists and optional `git_fixtures` replace verifier settings before
+  the snapshot. Keep allowed edits in the design's `scope`.
+- Controls use `edits` in place of a patch. Apply replacements in order, after the
+  reference fix if `solve` is true. Each literal must occur exactly once in a tracked
+  UTF-8 file. `"expect": "full"` requires maximum scores on all code checks. Inspect
+  and run the generated patches.
 
-With `--verifier`, `profile_checks` adds approved commands from the profile as exact code
-checks with the same ids and timeouts. For example, include `lint` only if the profile defines
-it and the team grades its result. Choose a failing edit that the configured tool detects.
-The profile's `test` command already supplies the suite. With `--like`, the example supplies
-the checks.
+`--like` takes checks and judges from the example. With `--verifier DIR` instead,
+the profile's `test` supplies the suite. Use `profile_checks` for approved exact code
+checks, preserving profile ids and timeouts. Include `lint` only if defined and graded.
+Choose a failing edit the tool detects.
 
-For a first task or batch, `--judges-from TOML` with `--verifier DIR` imports only judge
-definitions and their rubrics. It looks beside the TOML in `tests/judges/`, then `judges/`,
-then `<judge-id>/rubric.md`. Check their applicability to the new tasks. With `--like`,
-judges already come from the example.
+For a first task or batch, pair `--verifier DIR` with `--judges-from TOML` to import
+only judge definitions and rubrics. Check applicability. The rubric search order beside
+the TOML is `tests/judges/`, `judges/`, then `<judge-id>/rubric.md`.
 
 ### An agent-neutral task with its own services
 
-A shared service task for the agreed participants or compatibility requirements (`eval`'s
-agent-neutral mode). Reuse or adapt suitable infrastructure. The supplied Harbor implementation
-uses MCP sidecars and service journals/state. Its format below adds to the shared metadata;
-Harbor-specific fields and layout apply only when using this implementation.
+Reuse or adapt services for the agreed participants or compatibility needs.
+`services.primary` names a declared code evaluator for exact facts or a validated
+judge for semantic success. Comparing solved rates requires its evidence for every
+participant. Missing evidence leaves success unmeasured. Coding tasks require a code primary.
 
-A native service task keeps `agent_neutral = true`, `[metadata.relai.services]` and evaluator
-definitions when using the checkers. Its integration can use other service interfaces, authorized
-isolated real services or mocks, and its own execution limits and reference-solution mechanism.
-It needs no Harbor tables, MCP configuration, Compose file, Dockerfile, shared verifier placement
-or `solution/solve.sh`. Record the actual integration and demonstrate containment, fresh trial
-state, service access, bounded execution, and grading on passing/failing evidence. Static checks
-cannot certify these runtime guarantees. Project-native formats may instead meet the shared
-contract through their own checks (`native.md`).
+**Native runners.** With the checkers, keep `agent_neutral = true`,
+`[metadata.relai.services]` and evaluator definitions. Native integrations may use
+other interfaces, authorized isolated real services or mocks, and their own limits
+and reference solutions. They need none of the Harbor layout below, including shared
+verifier placement. Document the integration and demonstrate containment, fresh trial
+state, service access, bounded execution and grading on passing and failing examples.
+Static checks alone cannot verify these. Project-native formats can use their
+[own checks](native.md).
 
-`services.primary` names a declared evaluator: code for exact facts, or a validated judge for
-semantic success. All participants need its declared evidence for a solved-rate comparison;
-missing primary evidence leaves success unmeasured. Coding tasks retain their code primary.
-
-For the supplied Harbor layout:
+**Harbor.** The supplied implementation uses MCP sidecars and service journals
+and state. Add the following to the shared metadata.
 
 ```toml
 [agent]
@@ -476,82 +465,87 @@ server points at a sidecar and that the agent's image copies nothing from one.
 
 ## The smoke test: `harness/smoke/`
 
-A task for the declared runner whose only job is to prove the harness works: the real agent ran,
-was recorded truthfully, and its output reached the evaluators. It is not an eval: never select
-it for a measurement, regression check, benchmark, optimization or pull-request gate, and never
-report its scores as agent quality. Rerun it after any harness change, and when a test fails at
-runtime. Smoke failure implicates shared setup; smoke success narrows investigation but cannot rule
-out a scenario-dependent harness defect. Inspect the failing trial before assigning its cause.
-It is not frozen: fix its checks as the harness needs, and the harness review confirms
-they check a real outcome and can fail.
+Run the real agent with the declared runner. Verify that the record matches what
+happened and evaluators receive the output. Rerun after harness changes and runtime
+failures. A smoke failure implicates shared setup. A pass can still hide a scenario-specific
+defect, so inspect the failing trial before attributing it.
+
+Keep this task unfrozen. Adapt its checks with the harness and verify during review
+that they test a real outcome and can fail. Never use it for measurement, regression
+checks, benchmarks, optimization, pull-request gates or agent quality claims.
 
 ## Scores
 
-- Code evaluators (the verifier, `tests/test.sh`) write `/logs/verifier/reward.json`
-  `{"<id>": number}` for every declared code evaluator, `/logs/verifier/feedback.json`
-  `{"<id>": "text"}` for every score, and `/logs/verifier/errors.json` `{"<id>": "message"}`
-  when a check could not run. The plugin's example `evaluate.py`, copied into a task's `tests/`,
-  writes all three.
-- A judge sees what its evaluator's `inputs` lists (default `["trajectory"]`; also
-  `"instruction"`, `"verifier/<file>"`, a file the verifier wrote in the trial, and for a coding
-  task `"repository"`). A missing input is an error, never a score. `check_task.py` rejects any
-  other name, from the same list `judge.py` reads (`JUDGE_INPUTS` in `bin/_common.py`).
-- `"repository"` is the task's repository, read-only, as two trees: the start commit (from
-  `environment/repo.bundle`, or fetched by commit from the URL `[coding_evals].repos` names for
-  the task's `repo` when it has no bundle), and the verifier's baseline (the start commit with any
-  trusted setup files) with the trial's `verifier/diff.patch` applied. The judge explores them (lists directories, reads files,
-  searches) and sees nothing later than the start commit; it never runs code. The example judge
-  keeps one bare copy per repository under `work/judge-repos/<repo>.git`, shared by every trial and task
-  of that repository, and does this through git objects only.
-- An evaluator that declares `criteria` is scored on each one, on its bounds and `levels`. Its
-  result adds `"criteria": {"<name>": {"score": n, "feedback": "..."}}`, and its score is the
-  lowest criterion score, so one criterion at none scores the whole at none. `summarize.py`
-  reports an error when a criterion is missing or the score is not their lowest, and reports each
-  criterion's mean and how many attempts scored none.
-- Judges write `<trial dir>/judges/<id>.json` after the trial:
-  `{"score": n, "feedback": "...", "model": "...", "judge": "api"|"subagent", "rubric_sha256": "..."}`
-  or `{"error": "..."}`. `rubric_sha256` is the SHA-256 of the rubric file that judged it; a result
-  without one comes from an unknown rubric version. The API example retains returned usage, cost and judging time on errors
-  too. `judges/<id>.attempts.jsonl` preserves each attempt; `<id>.json` is its latest-result mirror.
-  For spend, count the history when present, otherwise the legacy latest result, never both.
-  `summarize.py` counts a judge panel's spend from `judges/panel/<name>/` and skips the combined
-  result.
-- A low score is evidence about the agent. An error, a missing score, or a failed trial is not:
-  report them apart, never as zeros.
-- A separate verifier sees only `tests/` and the files `task.toml` lists in `artifacts`, so list
-  every file under `/logs/agent/` that a check reads.
+**Code checks.** `tests/test.sh` writes JSON objects under `/logs/verifier/`.
+The example `tests/evaluate.py` handles all three files.
 
-For historical score interpretation, `summarize.py` prefers the optional original
-`evaluator_definitions` recorded with the trial (`native.md`). Without them, it retains
-available results using current task definitions and reports that limitation through
-`evaluator_source` and a notice. Current bounds are not verified historical definitions.
+| File | Contents |
+| --- | --- |
+| `reward.json` | `{"<id>": number}` for each declared code evaluator unless it reports an error |
+| `feedback.json` | `{"<id>": "text"}` for each score |
+| `errors.json` | `{"<id>": "message"}` for checks that could not run |
 
-**The pass rule.** An attempt (one trial) is scored when it has a trajectory (an agent-neutral
-task's attempt needs none), the runner did not
-end it before grading completed, and every recorded evaluator has a score within its bounds
-(and on its `levels`, when declared).
-For agent-neutral tasks, evaluators needing an absent trajectory are "not recorded" and excluded
-from the mean; an absent primary result leaves the attempt unscored even if other checks scored.
-Errors and pending judges remain explicit. The attempt's score is the mean, over those evaluators, of
-`(score - min_score) / (max_score - min_score)`. A test passes when the mean of its scored
-attempts' scores is at or above `pass_mark`. A test with no scored attempt has not passed: report
-it apart, as unscored, a runtime failure, evaluator error or pending judge. `summarize.py` computes exactly
-this as each test's `mean`.
+A separate verifier sees only `tests/` and `task.toml`'s `artifacts`. List every
+`/logs/agent/` file it reads.
 
-**Marks.** `[scoring].marks` maps evaluator ids to marks on each evaluator's 0 to 1 scale. They
-are optional, the user's choice, and have no default. A scored attempt *meets the marks* when every
-evaluator with a mark that its test declares scores at or above it; evaluators a test does not
-declare are left out. An attempt where such an evaluator is "not recorded" is counted apart, as
-marks not recorded. `summarize.py` reports, per test and per run, how many scored attempts met
-them, beside the solved count. Marks do not change the pass rule or `mean`.
+**Judge inputs.** `inputs` defaults to `["trajectory"]`. Other choices are
+`"instruction"`, `"verifier/<file>"` for verifier output and `"repository"` for
+coding tasks. `check_task.py` and `judge.py` use `JUDGE_INPUTS` in `bin/_common.py`.
+Unknown names and missing inputs are errors.
 
-**Subagent judges.** With `[judge] mode = "subagent"`, judges are fresh subagents that have not
-seen the run being judged or the conversation around it; one subagent may judge several trials.
-Give each the rubric file, the criterion, the score bounds and any `levels` and `criteria`, the paths of the inputs its evaluator
-lists (the trajectory by default) and the output path `<trial dir>/judges/<id>.json`, plus the rules the example judge gives its model.
-For `"repository"`, give read-only checkouts of the start commit and of the start commit with the
-diff applied, made from the task's bundle, and tell the subagent not to run or change anything in them.
-The example judge's rules:
+`"repository"` gives read-only access to two trees.
+
+- The start commit comes from `environment/repo.bundle` plus any `environment/start.bundle`.
+  Without a bundle, use the `[coding_evals].repos` URL for the task's `repo` key.
+- Apply `verifier/diff.patch` to the verifier baseline (start plus trusted setup files).
+
+The judge can list, read and search files. It cannot run code or see later history.
+The example judge uses Git objects in one bare `work/judge-repos/<repo>.git` per
+repository across tasks and trials.
+
+**Judge results.** After each trial write `<trial dir>/judges/<id>.json` with
+`{"score": n, "feedback": "...", "model": "...", "judge": "api"|"subagent", "rubric_sha256": "..."}`
+or `{"error": "..."}`. Without the rubric file's SHA-256, its version is unknown.
+
+The API example mirrors the latest attempt in `<id>.json`. It retains usage, cost and judging time even on errors. Count spend from
+`judges/<id>.attempts.jsonl` when present, otherwise from the latest `<id>.json`.
+For panels, `summarize.py` counts `judges/panel/<name>/` and skips the combined result.
+
+**Criteria.** Score each declared criterion within the evaluator's bounds and `levels`.
+Include `"criteria": {"<name>": {"score": n, "feedback": "..."}}` in the result.
+The evaluator score is the lowest criterion score. `summarize.py` reports missing
+criteria and mismatched totals as errors. It shows each criterion's mean and count
+of attempts scoring none.
+
+**History.** `summarize.py` prefers the trial's original `evaluator_definitions`
+(see [native runners](native.md)). Otherwise it retains available results using current
+definitions and flags the limitation in `evaluator_source` and a notice. Current bounds
+cannot verify historical ones.
+
+**The pass rule.** Scoring requires completed grading, a trajectory unless agent-neutral,
+and a valid score within bounds and any `levels` for every recorded evaluator.
+On agent-neutral tasks, exclude checks needing an absent trajectory as "not recorded".
+Missing primary evidence leaves the attempt unscored.
+
+1. Average `(score - min_score) / (max_score - min_score)` over recorded evaluators.
+2. Average scored attempts per test. The test passes if this `mean` reaches `pass_mark`.
+   Without scored attempts it cannot pass.
+3. Report missing scores, errors, failed trials and pending judges separately. Never
+   count them as zeros.
+
+**Marks.** Optional `[scoring].marks` maps evaluator ids to user-chosen thresholds
+on a 0 to 1 scale, with no defaults. A scored attempt meets the marks if it reaches
+every threshold for evaluators the test declares. Count missing marked evidence
+separately as marks not recorded. `summarize.py` reports counts per test and run
+beside the solved count. Marks leave the pass rule and `mean` unchanged.
+
+**Subagent judges.** With `[judge] mode = "subagent"`, assign fresh judges who have
+seen neither the run nor its surrounding conversation. One judge may handle multiple
+trials. Supply the rubric file, criterion, bounds, any `levels` and `criteria`,
+declared input paths and `<trial dir>/judges/<id>.json` output path. For `"repository"`,
+provide read-only checkouts of both trees from the task bundle. Forbid edits and execution.
+
+Give judges the same rules the example judge gives its model.
 
 - Judge only what the declared inputs show; do not assume actions that were not recorded.
 - Score the whole relevant turn: all agent steps after a user step and before the next one.
@@ -591,23 +585,20 @@ serves its journal to the verifier, which copies it to `/logs/verifier/mock-jour
 
 ## `frozen.json`
 
-Written only by `freeze.py`: each test's digest (all files except `README.md`), when it was
-frozen, and the reason for every re-freeze. `repair` (`reason`, `since`) marks a repair in
-progress (`freeze.py --begin-repair`), run only after the repair is agreed and recorded in
-`decisions.md`; re-freezing removes it. It changes no score's meaning:
-only editing hooks read it, to stop asking before each edit of that test.
+Only `freeze.py` writes test digests (all files except `README.md`), freeze times
+and re-freeze reasons. Once a repair is agreed and recorded in `decisions.md`,
+`freeze.py --begin-repair` sets `repair` (`reason`, `since`) until re-freezing.
+Only editing hooks read it to suppress repeated prompts. Scores keep their meaning.
 
 ## `changes.md`
 
-One `## ` entry per attempted change to the agent, newest last: the date and a one-line title; where
-the change lives (branch, commit or worktree); the diagnosis it acted on; the tests targeted and
-checked; the before and after scores from comparable runs; the verdict (kept as confirmed or as
-likely better but unconfirmed, rejected, or left for review) with the reason. A rejected change
-stays recorded so nobody retries it blindly.
+Append one `## ` entry per attempted agent change, including rejections. Give the date,
+one-line title, location (branch, commit or worktree), diagnosis, tests targeted and checked,
+comparable before and after scores, verdict and reason. Verdicts include confirmed
+better, likely better but unconfirmed, rejected or left for review.
 
-An entry for a candidate measured under the `improve` skill also has these labeled lines, written
-before its measured comparison and checked by `check_candidate.py`. A value may instead give the
-reason an item does not apply.
+Before measuring an `improve` candidate, add these lines for `check_candidate.py`.
+Explain any inapplicable item.
 
 - `- Plan:` the decision point, the predicted change, how many targeted failures it could change at
   best, and the evidence that would show the plan wrong.
@@ -619,21 +610,20 @@ reason an item does not apply.
 
 ## `decisions.md` and `UPSTREAM.md`
 
-`decisions.md` is one line per decision, newest last:
+Append one line per decision to `decisions.md`.
+
 `- 2026-11-12 · <the choice, in a sentence> · <asked: the user | assumed: the coding agent> · <source>`.
-The source links to where the detail lives (a feedback item such as `feedback.md#FB-2026-11-traces-07`,
-a wiki page, `records/eval/2026-11-12-scenarios.md`); link to it rather than copying the answer.
-For approvals, identify the reviewed subset, revision or content identity and limits in that
-record. For explicit deferrals, retain what was deferred and when or why to revisit it. Keep
-these outcomes consistent with the source item, whether the answer arrived in chat or an app;
-app-local reviewed flags and comments are not approval records.
-`UPSTREAM.md` is one line per copied file or folder: its path here, the plugin path and version
-or commit it came from, and a short note of local adaptations.
+
+Link details in `feedback.md#FB-2026-11-traces-07`, a wiki page or
+`records/eval/2026-11-12-scenarios.md`. Record the approved subset, revision or content
+identity and limits there. For explicit deferrals, state what to revisit and when or why.
+Reconcile chat and app answers with the source item. App comments and review flags
+alone cannot establish approval.
+
+In `UPSTREAM.md`, list each copied file or folder on one line with its local path,
+plugin path, source version or commit and local adaptations.
 
 ## `feedback.md`
-
-Requests for the user's feedback on one specific run ("was this run right?") and judge checks.
-It is not the place for general questions:
 
 | | Open question (`wiki/open-questions/`) | Feedback item (`feedback.md`) |
 | --- | --- | --- |
@@ -655,16 +645,15 @@ Answer:
 Outcome:
 ```
 
-`Status` is `pending`, `answered` or `dismissed`. Add `Blocking: yes` only when work cannot go on
-without the answer (a safety-sensitive or irreversible behavior, requirements that conflict). An
-item a later change, a new requirement or a retired test has made moot is closed with
-`Status: dismissed` and `Outcome: moot - <why>`. When the user answers, fill `Answer`, set the
-status, and record in `Outcome` what the answer became. An open question page may carry the same
-`Recommended:` and `Blocking:` lines.
-An explicit deferral leaves the item pending; note its scope and revisit context on the item and
-link the decision from `decisions.md`. Silence is not a user decision to defer. Review apps use
-these same item identities and outcomes, or explicitly reconcile imports/exports before another
-review; they must not silently maintain competing answers.
+- Start with `Status: pending`. Add `Blocking: yes` only if work depends on the answer,
+  such as for conflicting requirements or irreversible behavior. Open question pages
+  can also include `Recommended:` and `Blocking:`.
+- For `answered` items fill `Answer` and record the result in `Outcome`. Close obsolete
+  items with `Status: dismissed` and `Outcome: moot - <why>`.
+- Explicit deferrals stay pending. Note scope and revisit context, then link from
+  `decisions.md`. Silence never implies deferral.
+- Review apps must use the same ids and outcomes or reconcile imports and exports
+  before the next review.
 
 A **judge check** asks whether the user agrees with a judge's score on a real trial. It adds
 `Kind: judge-check` and `Judge: tests/<id> · <evaluator id> · <job>/<trial>`, says what the judge
@@ -739,11 +728,13 @@ records are `changes.md`, `decisions.md` and the runs):
  "human_decisions": 0, "cost_usd": 0.0}
 ```
 
-`trigger` names what started it (first run, new traces, new answers, new tests, user request,
-investigation). `rounds` counts experiment rounds, including diagnosis; `candidates_tried` counts
-actual candidate attempts; `changes_kept` counts accepted candidates. `verdict` is `accepted` when
-delivered changes passed verification (with their tier in `reason`), `rejected` when candidates were
-tried and none survived, or `none`. Held-out values are null without a held-out set.
-`human_decisions` counts the answers, approvals and vetoes the user gave: the loop's measure of
-human time. This file
-summarizes orchestration; it is never evidence that a candidate ran or was accepted.
+- `trigger` identifies a first run, new traces, answers or tests, a user request or
+  an investigation.
+- `rounds` includes diagnosis. `candidates_tried` counts actual attempts and
+  `changes_kept` counts accepted candidates.
+- Set `verdict` to `accepted` for verified deliveries (tier in `reason`), `rejected`
+  if you tried candidates and none survived, otherwise `none`. Leave held-out
+  values null without a held-out set.
+- `human_decisions` counts user answers, approvals and vetoes as a proxy for human time.
+
+This summary cannot establish that a candidate ran or gained acceptance.

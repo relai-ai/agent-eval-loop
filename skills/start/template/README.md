@@ -1,26 +1,18 @@
 <!-- relai 0.1.3 -->
 # relai/
 
-This directory holds RELAI's state for the agent in this repository: what the agent must do and
-where it can fail (`wiki/`), tests that run the real agent through its declared runner and score
-what it did (`tests/`), and the measured record of changes made to it (`changes.md`). `STATUS.md`
-shows where things stand and what to do next. It was set up by the RELAI plugin, but nothing here
-needs the plugin to run: any coding agent or person can read, run and extend it with the declared
-runner and the bundled Python checkers.
+Keep requirements and risks in `wiki/`, evaluations in `tests/` and measured changes
+in `changes.md`. See `STATUS.md` for progress and next steps. Anyone can run and extend
+this project with the declared runner and bundled Python checkers, without the plugin.
 
-This file holds shared guarantees and terms. Read the parts relevant to the selected task.
-Adapt, combine or omit suggested activities to fit the request. Match detail to the current
-decision; retain other useful findings and next steps concisely instead of fully developing every
-later option. Approval of a finding or priority does not by itself request the next stage.
-Completion criteria apply to the requested outcomes, without making later stages mandatory.
-Evidence, authorization, budget and measurement guarantees remain binding. Direct fixes and
-project-native regression checks need no evaluation setup. Maintain useful
-knowledge as described below. The layout below is the
-default for RELAI-managed work: reuse existing project records when they preserve the needed
-evidence, and use checker-specific formats only when using those checkers. Assess whether supplied
-implementations fit; adapt or replace them within scope while demonstrating the affected guarantees.
-A limitation of a supplied checker is not a universal requirement. File formats and
-runner details are in `docs/`, read when the work touches them:
+Read the sections relevant to your task. Adapt activities to the requested outcome.
+Keep later options brief. Approval of a finding or priority alone authorizes no further
+stage. Respect evidence, authorization, budget and measurement rules throughout.
+
+Direct fixes and native regression checks need no eval setup. Maintain [useful knowledge](#maintain-useful-knowledge)
+and reuse existing records when they preserve the evidence. This layout is the RELAI
+default. Checker formats apply only to their consumers. [Adapt or replace implementations](#adapting-supplied-implementations)
+within scope and verify the affected guarantees.
 
 | File | Read it when |
 | --- | --- |
@@ -32,52 +24,44 @@ runner details are in `docs/`, read when the work touches them:
 
 ## Fixed rules
 
-Everything else (how the agent starts, adapters, Dockerfiles, test design, how the runner is
-invoked) is the choice of whoever builds the tests.
+Choose how to start the agent, build adapters and images, design tests and invoke
+the runner within these rules.
 
-1. **Declared runner.** Every test uses the declared runner: Harbor at the release in `[harbor].version` (the supported
-   default), or a native
-   project or benchmark runner meeting the shared trial contract (`docs/native.md`). Record the
-   choice and reason.
-2. **Recorded trials.** Each trial records the causal sequence of real model messages, tool calls and results, and
-   each declared evaluator yields a score within its bounds (and on its declared `levels`) plus feedback,
-   or an explicit error.
-   Project-native records may preserve this evidence in their own format. ATIF and the bundled
-   trial layout are required when using integrations or checkers that consume them (`docs/native.md`). An
-   agent-neutral task can be scored from workspace, service state, journals or declared output
-   artifacts when a run has no trajectory. Evaluators that need a missing trajectory are "not
-   recorded"; missing primary evidence leaves task success unmeasured. Record the evidence needed
-   for the intended claims and disclose recording limits.
-3. **Containment.** Trials are contained. Containers are the default. Host execution needs explicit authorization
-   (an existing agreement may cover it) and reviewed sandboxing or simulated tool boundaries that
-   prevent access to hidden tests, graders, credentials, other trials and unrelated user files,
-   and effects outside the trial. A process launcher, working directory or environment allowlist
-   alone is not isolation, and the plugin's example native runner is not a sandbox.
-4. **Live source.** Files whose edits change the agent's behavior (`[target].live_paths` in `relai.toml`) reach
-   each trial from the current source, never baked into an image.
-5. **Frozen tests.** A frozen test does not change silently: a change needs a reason (`freeze.py --reason`), a
-   line in `decisions.md`, and a fresh review. Once the user (or a covering agreement) has agreed
-   a repair and it is recorded in `decisions.md`, `freeze.py --begin-repair` marks it open, so
-   editing hooks stop asking before each of its edits until it is re-frozen. Never open a repair
-   to avoid a question. Independent review uses a reviewer with fresh context;
-   review effort scales to the consequences, with proportional diff review for routine direct fixes.
-6. **Secrets.** Secret values use the project's credential mechanism or `relai/.env`, written by the user.
-   Coding agents never read or print them; files refer to them by name. Executable helpers may
-   read the named credentials for authentication and redaction without exposing values to the agent.
-7. **Mocks.** A mock replaces only a dependency's client boundary, never the agent, its model, or a
-   tool's own logic. Its use needs authorization, which an existing agreement may cover
-   (`decisions.md`).
-8. **Reproducible tasks.** Tasks are reproducible in their selected execution environment using declared, authorized
-   dependencies. Hosted portability is required only when the work needs it. The bundled
-   hosted-builder recipe has additional image and build constraints (`docs/harbor.md`); other
-   integrations may demonstrate equivalent execution guarantees through their own infrastructure.
-   Establish the conditions under which the scenario, expected outcomes and claimed challenge
-   remain valid. Control relevant dependencies where practical; otherwise record and check those
-   conditions before relying on scores. Use executable guards for known, mechanically checkable
-   restrictions, checking before execution where possible. Preserve the actual conditions and
-   evidence of affected trials. When a condition fails, report the affected measurement as
-   invalid or unmeasured, separately from agent failure, using the integration's explicit
-   error or validity reporting so it cannot silently enter success rates.
+1. **Declared runner.** Record the choice and reason. Use Harbor at `[harbor].version`
+   by default, or a project or benchmark runner meeting `docs/native.md`.
+2. **Recorded trials.** Record real model messages, tool calls and results in causal
+   order. Each evaluator returns an in-bounds score on any declared `levels` plus
+   feedback, or an explicit error. Native formats are fine except where consumers
+   require ATIF or the bundled layout. Without a trajectory, agent-neutral tasks
+   can use workspace, service state, journals or declared outputs. Mark checks
+   needing that trajectory “not recorded.” Missing primary evidence leaves success
+   unmeasured. Document recording limits and retain evidence for every claim.
+3. **Containment.** Use containers by default. Host trials require explicit authorization
+   (possibly already agreed) and reviewed sandboxing or simulated tool boundaries.
+   Block access to hidden tests, graders, credentials, other trials and unrelated
+   files, and prevent outside effects. Launchers, working directories and environment
+   allowlists alone cannot isolate trials. The example native runner provides no sandbox.
+4. **Live source.** Supply behavior-changing files (`[target].live_paths` in `relai.toml`)
+   from current source on every trial. Never bake them into the image.
+5. **Frozen tests.** Changes require `freeze.py --reason`, a `decisions.md` entry and
+   fresh review. After recording user agreement or existing authority for a repair,
+   `freeze.py --begin-repair` opens it until refreeze and suppresses repeated edit
+   prompts. Never use it to bypass approval. Independent reviewers need fresh context.
+   Scale review to consequences, including focused diff review for routine direct fixes.
+6. **Secrets.** Users supply credentials through the project mechanism or `relai/.env`.
+   Refer to secrets by name. Coding agents must never read or print values. Helpers
+   may use named credentials for authentication and redaction without exposing them.
+7. **Mocks.** Obtain or confirm authorization (`decisions.md`). Replace only a dependency's
+   client boundary. Keep the agent, model and tool logic real.
+8. **Reproducible tasks.** Declare authorized dependencies for the chosen environment.
+   Require hosted portability only when needed. See `docs/harbor.md` for the bundled
+   hosted builder. Other integrations must demonstrate equivalent guarantees.
+   Identify conditions essential to the scenario, expected outcome and claimed difficulty.
+   Control dependencies where practical and recheck variable conditions before relying on
+   scores. Enforce known mechanical restrictions with executable guards, before execution
+   where possible. Retain actual conditions and evidence. Report violations as invalid
+   or unmeasured through explicit error or validity reporting. Exclude them from success
+   rates and distinguish them from agent failures.
 
 ## Terms
 
@@ -115,66 +99,49 @@ invoked) is the choice of whoever builds the tests.
 
 ## Comparing agents
 
-Use this guidance when comparing agents on coding tasks or tasks with services. Establish the
-participants (or compatibility requirements), task inputs, interaction lifecycle, outputs,
-permissions and observable evidence before designing affected tasks. Resolve consequential
-conflicts with options and a recommendation; continue work that does not depend on the answer.
+Before designing coding or service comparisons, identify participants or compatibility
+needs, inputs, interaction lifecycle, outputs, permissions and available evidence.
+Recommend ways to resolve consequential conflicts and continue independent work.
 
-- **What is compared.** The same model helps compare harnesses; default models and native setups
-  compare products. For controlled comparisons, recommend every agent bare or with **matched
-  setups** (equivalent guidance in each agent's own files). As-deployed comparisons can include
-  different setups intentionally. Confirm intended guidance loads and disclose differences.
-- **Relevant conditions.** Hold frozen tasks, grading and relevant conditions stable except for
-  the intended differences. Match effective permissions, service access and resource budgets,
-  rather than assuming identical configuration values are equivalent. Recommend equal attempts
-  and adequate timeouts for controlled comparisons; justify intentional differences and report
-  timeouts. An agent reaching its agreed limit is a result, not automatically an infrastructure
-  failure.
-- **Capabilities and coverage.** Recommend shared-capability tasks for controlled comparisons.
-  Agree how unsupported capabilities affect product comparisons: failures of a required capability
-  or excluded tasks reported as gaps. Show eligible, attempted and scored counts per subset;
-  exclude nothing silently. The bundled summarizer reports observed attempts, so document any
-  eligibility decisions alongside it.
-- **A fair basis.** Report the primary evaluator's solved rate (full marks) with scored/attempted
-  counts. Coding tasks require a workspace code primary; service tasks may use a validated judge
-  when success is semantic. Missing primary evidence cannot establish success. Compare common
-  recorded checks and show coverage, with other checks and capability subsets reported apart.
-  An aggregate over different recorded checks does not establish a fair ranking.
-- **Cost in stated units.** Report available tokens, time and cost with recording coverage.
-  Compare dollars only on a justified common accounting basis; subscription charges cannot be
-  inferred from token pricing. Report per-trial and per-solved-task measures where meaningful.
-- **Paired evidence.** Compare task by task against a baseline (`bin/summarize.py --baseline`)
-  when useful. Report unmatched cases, selection effects and uncertainty. A larger solved rate
-  on a small or difficulty-selected suite does not establish general superiority.
+- **Question.** Match models to compare harnesses. Use native defaults to compare
+  products. For controlled comparisons recommend bare agents or matched guidance in
+  each agent's files. Verify effective guidance and disclose intentional differences.
+- **Conditions.** Keep frozen tasks, grading, effective permissions, service access and
+  resources stable except for intended differences. Recommend equal attempts and
+  adequate timeouts. Explain differences and report timeouts. Hitting an agreed limit
+  can be a result in itself.
+- **Coverage.** Prefer shared capabilities for controlled comparisons. Agree whether
+  missing product capabilities count as failures or coverage gaps. Report eligible,
+  attempted and scored counts per subset. Document exclusions alongside the summarizer,
+  which sees only attempts.
+- **Scoring.** Report primary full marks as solved rate with scored/attempted counts.
+  Coding requires a workspace code primary. Semantic service tasks may use a validated
+  judge. Missing evidence cannot establish success. Rank only on common recorded checks.
+  Show coverage and separate additional checks and capability subsets.
+- **Cost.** Give tokens, time and cost with recording coverage, per attempt and per
+  solved task where useful. Compare money only on a shared basis. Token prices cannot
+  establish subscription charges.
+- **Uncertainty.** Pair tasks against a baseline (`bin/summarize.py --baseline`) when
+  helpful. Report unmatched cases, selection effects and uncertainty. Limit conclusions to what
+  the sample size and difficulty support.
 
 ## Maintain useful knowledge
 
-Across all skills, actively maintain EvalsWiki (`wiki/` here) and relevant local state when the
-information will assist future development, evaluation or improvement. Initialize them when
-justified; respect read-only requests and user opt-outs. Reuse suitable project records, update
-existing entries and revise or remove superseded conclusions. Retain durable requirements,
-decisions, supported risks, corrections and reusable lessons rather than transient plans or
-speculative filler. Explain material updates in the normal report without repeating covered
-approval requests. Setup serves that future value; it is not a prerequisite to answering the
-immediate question. Give substantive knowledge one authoritative home; link concise summaries
-from reports, boards or proposals. Avoid copying detailed evidence or manually synchronizing
-changing counts and statuses across these summaries. Keep useful
-state current as work progresses without turning every intermediate observation into another
-artifact. Preserve independently maintainable requirements, risks and consequential questions;
-less duplication must not mean losing their evidence or uncertainty. Do not put protected
-assessment contents into optimizer-visible knowledge.
+Across skills, maintain EvalsWiki (`wiki/`), local state and reusable assets when future
+work benefits. Respect scope, read-only requests and opt-outs. Answer immediate questions
+without requiring setup. Inspect existing records first. Update or initialize them as
+needed and retire superseded conclusions.
 
-Actively maintain reusable project-local assets when they will make future analysis or development
-easier. Inspect and reuse existing scripts, adapters, queries or other suitable assets; improve or
-consolidate them when the current work reveals a concrete need, preserving user modifications.
-Leave useful nontrivial work runnable and understandable in the project's language and conventions.
-Separate reusable processing from inputs likely to change, such as datasets, selections and output
-locations. Use project-relative defaults and expose inputs where variation is expected; case-specific
-IDs and expected counts can remain explicit in selections and fixture checks. Keep useful
-domain-specific checks and their assumptions clear as helpers evolve.
-Match maintenance effort to expected reuse and ownership cost, within authorized scope; respect
-read-only requests and opt-outs. Asset creation is not a completion checklist or a reason to build
-generic infrastructure without a concrete need.
+Give each durable requirement, decision, supported risk, correction, lesson and open
+question one home. Preserve its evidence, applicability and uncertainty. Keep protected
+assessment contents out of optimizer-visible knowledge. Link summaries to the source
+instead of copying evidence or synchronizing counts by hand. Report material changes.
+
+Reuse and consolidate project scripts, adapters and queries for concrete needs. Preserve
+user changes. Leave reusable work runnable in the project's language and conventions.
+Use project-relative defaults and separate variable inputs such as selections, datasets
+and output paths. Keep fixture ids, expected counts, domain checks and assumptions
+explicit where useful. Weigh maintenance cost against likely reuse.
 
 ## Layout
 
@@ -202,31 +169,30 @@ generic infrastructure without a concrete need.
 
 ## Checkers
 
-Shared tools implement the fixed rules above. Use a suitable one directly; adaptation follows
-[Adapting supplied implementations](#adapting-supplied-implementations). They are read-only
-except `freeze.py`, `benchmark.py` (which writes only `work/benchmarks/`), `apply_setup.py` (which
-writes only `work/setups/`), `controls.py` (which writes only `work/controls/`), `run_queue.py` (which writes only the run directory it is given and starts Harbor), `repo_profile.py` (which writes only `work/profiles/` and `work/screening/`), `screen.py` (which writes only `records/eval/screening/` and `work/screening/`), `scaffold.py` (which writes new tasks, the candidate's `task` field in `records/eval/screening/` and local caches under `work/screening/`) and explicitly requested summary exports. Python 3.11+, standard library; Harbor-based checks use `[harbor].version` through `uv`.
-Exit status: 0 nothing wrong, 1 findings (including a changed frozen test), 2 a usage or
-environment error; errors go to stderr. `--json` prints machine-readable output on stdout, except
-`summarize.py --json <path>`, which also writes the full evidence to that file.
+The checkers use Python 3.11+ and the standard library. Harbor checks use `[harbor].version`
+through `uv`. See [Adapting supplied implementations](#adapting-supplied-implementations).
+The table describes project writes. Checks are read-only unless indicated.
+Exit status 0 means success, 1 means findings (including a changed frozen test) and 2 means
+a usage or environment error. Errors go to stderr. `--json` prints machine-readable output
+on stdout, except `summarize.py --json <path>`, which writes the full evidence to that file.
 
 | Command | Use it |
 | --- | --- |
 | `python3 relai/bin/check_task.py relai/tests/<id> [--cloud] [--verifier [--fixture DIR]]` | After writing or changing a test. For coding tasks, `--review` shows the current revision and local control results. `--like TASK` also compares shared inputs with an example. `--cloud` additionally checks the bundled hosted-builder recipe; local checks do not require anonymous public images. `--verifier` (Harbor only) runs the verifier in the local container engine on a synthetic normal and empty-reply trajectory; `--fixture DIR` adds files to `/logs/agent` |
 | `python3 relai/bin/check_task.py relai/tests/<id> --results DIR [--expect-error ID]` | Offline validation of one preview case's verifier output against every declared code evaluator. Repeat `--expect-error` for intentional negative-control errors. Checks scores, bounds, feedback and errors without infrastructure checks or execution; behavioral correctness and judge previews still need review |
 | `python3 relai/bin/check_task.py relai/work/<copy> --frozen tests/<id>` | On a repair copy kept outside `tests/`: compares it with the frozen test and lists the files that differ |
-| `python3 relai/bin/controls.py relai/tests/<id> [relai/tests/<id> ...] [--plan] [--only ID,...] [--jobs N] [--fresh] [--record] [--preview ID,...] [--clean]` | Before freezing an agent-neutral coding task: runs the untouched start, the reference fix, the agent's first test command offline, the shadow-import probe and `controls/controls.json`'s controls with their hiding probes, each in a fresh offline container, several at a time, reusing a control's earlier pass while the files it reads are unchanged (`--fresh` rebuilds images and runs all); writes `work/controls/`. Use `--preview` to validate the full verifier output for selected controls and save feedback locally. With `--record`, also save a passing full run in the unfrozen scaffold README (the `coding-evals` skill, task-format.md *Validation*) |
-| `python3 relai/bin/repo_profile.py <repo key> [--commit REV \| --branch NAME] [--repeat N] [--fresh] [--plan]` | After writing or changing `repos/<key>/profile.toml`, before building tasks from that repository: installs it in a container (reusing a kept image while its inputs are unchanged; `--fresh` reinstalls), runs each of the profile's commands in a fresh offline container, and reports hangs, exit codes that differ across repeats and files left or changed in the workspace; writes `work/profiles/` |
-| `python3 relai/bin/screen.py <repo key> inventory\|add\|replay\|case\|design\|verdict\|show\|status` | While picking coding tasks: `inventory` lists changes that touch tests and other files together, from git history alone; `replay <id> [<id> ...] [--attempt REV] [--jobs N]` runs each fix's tests on the start, the fix and an earlier attempt in offline containers; [`design FILE`](docs/files.md#candidate-designs) records task-specific fields for scaffolding. `case` and `verdict` record where each graded behavior is determined and why a candidate was kept or dropped (the `coding-evals` skill, sources.md) |
-| `python3 relai/bin/scaffold.py <repo key> <candidate id> [<candidate id> ...] (--like relai/tests/<task> \| --verifier DIR) [--id ID] [--jobs N] [--inputs FILE] [--judges-from TOML]` | After a candidate is kept, to start its task: writes the bundle, the Dockerfile, the reference fix, the hidden tests, `params.json` with the protected snapshot, `task.toml` and `controls.json` from the screening record and the profile; `--like` copies the commands, globs, `verify.py`, judges and limits of a task you already validated from the same repository. For [preselected batches](docs/files.md#preselected-batches), use `--batch FILE ... --selection WHO REASON` in place of candidate ids. Use [candidate designs](docs/files.md#candidate-designs) to fill the request, behavior and evidence. Use [prepared inputs](docs/files.md#prepared-task-inputs) for tests, controls and judges. With `--like`, `--reuse-control ID` copies a named patch control |
+| `python3 relai/bin/controls.py relai/tests/<id> ... [--jobs N] [--preview ID,...] [--record]` | Validate coding tasks in fresh offline containers. Save results under `work/controls/`, full feedback for previews, and passing evidence in the unfrozen task README with `--record`. Use `--plan` to inspect commands, `--preflight` to check first commands, `--only` for a subset and `--fresh` to bypass reuse. See `--help` before cleaning images |
+| `python3 relai/bin/repo_profile.py <key> [--commit REV] [--repeat N] [--fresh] [--plan]` | Check a [repository profile](docs/files.md#a-repository-profile) before assembly. Report hangs, inconsistent exits and workspace changes. Writes to `work/profiles/` and `work/screening/` |
+| `python3 relai/bin/screen.py <key> inventory\|add\|replay\|case\|design\|verdict\|show\|status` | Find changes in Git history, replay tests offline and record selection evidence and [candidate designs](docs/files.md#candidate-designs). Writes to `records/eval/screening/` and `work/screening/` |
+| `python3 relai/bin/scaffold.py <key> <candidate id> ... (--like TASK \| --verifier DIR)` | Create tasks from a profile and [prepared inputs](docs/files.md#prepared-task-inputs), update each candidate's `task` field in the screening record and cache files under `work/screening/`. Use `--like` to reuse validated setup or [`--batch`](docs/files.md#preselected-batches) for preselected fixes |
 | `python3 relai/bin/check_trajectory.py <file> [--turns N]` | On a trial’s ATIF v1 JSON or [consolidated v2 JSONL](docs/harbor.md#trial-trajectories) |
 | `python3 relai/bin/check_candidate.py <candidate> [--changes PATH] [--state PATH]` | Before a candidate's measured comparison under the `improve` skill; checks its `changes.md` entry has the labeled lines `docs/files.md` lists and notes a missing or incomplete checkpoint |
 | `python3 relai/bin/check_wiki.py [relai]` | After changing the wiki or a test's `covers`; checks typed pages, a present wiki index and managed attachment JSON syntax, not factual fidelity |
 | `python3 relai/bin/summarize.py <run dir> [--baseline <dir>] [--details] [--json <path>]` | During or after a run; concise by default (a run in progress also shows trials finished of the total and not finished), `--details` for full tables, `--json` for complete per-attempt evidence and candidate/baseline/comparison warnings. Notices do not change the exit status. Comparison JSON reports `observed_change` (`higher`, `lower`, `equal`, `not-comparable`) and descriptive `noise`/`se` |
-| `python3 relai/bin/freeze.py relai/tests/<id>` | Before a test's first real run; `--reason` to re-freeze a change, `--begin-repair --reason` to open an agreed repair, `--check` to report, `--require-controls [--controls PATH]` to refuse unless `controls.py` (or Harbor oracle and nop trials) passed on the current files |
-| `python3 relai/bin/apply_setup.py <setup id> relai/tests/<id> [...] [--setup-root DIR]` | Before running frozen coding tasks with a team's setup; builds run copies with the setup installed and records its digest, leaving the frozen tasks unchanged (the `coding-evals` skill) |
-| `python3 relai/bin/run_queue.py relai/work/runs/<run-id> init\|run\|status` | For a coding-agent run of many tasks and agents: `init --tasks ... --agents <ids>` queues every (task, agent) pair, `run` starts one Harbor job per pair still missing trials and resumes after a restart, retrying only missing attempts, `status` shows each pair (the `coding-evals` skill) |
-| `python3 relai/bin/benchmark.py init\|sample\|batch\|record\|fidelity\|exclude\|coverage <id>` | For a benchmark: `init` its splits and sample, choose a `batch`, `record` after every run, check `fidelity` against its own scorer, `exclude` cases that cannot be scored fairly |
+| `python3 relai/bin/freeze.py relai/tests/<id>` | Record the digest in `frozen.json` before the first real run. Use `--reason` to re-freeze a change, `--begin-repair --reason` to open an agreed repair, `--check` to report, `--require-controls [--controls PATH]` to refuse unless `controls.py` (or Harbor oracle and nop trials) passed on the current files |
+| `python3 relai/bin/apply_setup.py <setup id> relai/tests/<id> [...] [--setup-root DIR]` | Apply a team’s setup to run copies under `work/setups/` and record its digest. The frozen tasks stay unchanged |
+| `python3 relai/bin/run_queue.py relai/work/runs/<run-id> init\|run\|status` | Writes only to the given run directory. `init --tasks ... --agents <ids>` queues every (task, agent) pair, `run` starts one Harbor job per pair still missing trials and resumes after a restart, retrying only missing attempts, `status` shows each pair (the `coding-evals` skill) |
+| `python3 relai/bin/benchmark.py init\|sample\|batch\|record\|fidelity\|exclude\|coverage <id>` | Write the ledger under `work/benchmarks/`. Use `init` to set splits and sample size. Choose a `batch`, `record` each run, check `fidelity` against the benchmark scorer and `exclude` cases that cannot be scored fairly |
 
 Example scripts (a Harbor agent and launcher, a native runner, an API judge, a trace triager, a
 skeleton for single-call tests and a code-evaluator helper) live in the plugin's `examples/`. None
@@ -238,19 +204,16 @@ installed version, or write a project-native equivalent.
 
 ## Adapting supplied implementations
 
-Examples and shared helpers serve execution, recording, measurement and safety guarantees; their
-implementation details are not universal requirements. If a script fails or does not fit, inspect
-the cause and repair, adapt, replace or bypass it within the authorized scope. Preserve the
-purpose it served, verify the affected guarantees with focused checks, and disclose material
-limitations. Reuse relevant plugin tests when available; the full plugin suite is not a
-prerequisite to a project adaptation. A script failure alone neither proves an agent failure nor
-requires stopping independent work.
+When an example or helper fails or doesn't fit, diagnose it and repair, adapt, replace
+or bypass it within scope. Verify execution, recording, measurement and safety guarantees
+with focused checks. Reuse applicable plugin tests without requiring the whole suite.
+Disclose limitations. A failed script alone cannot establish agent failure or block
+independent work.
 
-Distinguish implementation repair from changing what is measured. A corrected adapter or parser
-may preserve semantics; verify the affected guarantees and record differences relevant to the
-claim. Changing grading meaning, test coverage, relevant measurement conditions or acceptance
-criteria needs the controlled repair process and comparable evidence before optimization resumes.
-Never remove a failing check merely to declare its guarantee satisfied.
+Record differences relevant to the claim. An adapter or parser fix can preserve meaning.
+Changes to grading, coverage, relevant conditions or acceptance criteria require controlled
+repair and comparable evidence before optimization resumes. Never drop a failing check
+just to claim success.
 
 ## Prerequisites
 
@@ -277,83 +240,51 @@ or printing the value.
 
 ## Establish the purpose
 
-Before consequential case selection, measurement design or optimization, establish what the user
-wants the work to support. The evaluated agent's purpose and the user's purpose for this request
-are separate. Resolve choices that would change the work before relying on them:
+Before consequential selection, design or optimization, distinguish the agent's purpose
+from what the user wants to learn or decide. Check the request, evidence and agreements
+first. Record assumptions separately from confirmed choices. Ask only about consequential
+gaps and pause only dependent work. Exploration can leave later decisions open.
 
-- **Intended use:** the decision or learning sought, such as finding weaknesses, estimating
-  everyday reliability, catching regressions, selecting a product or improving a workflow.
-  Naming agents, choosing the same model, or matching setups settles comparison conditions;
-  those choices alone do not establish the intended use.
-- **Selection:** the relevant task distribution, representative coverage, known failures,
-  realistic difficult probes or an agreed mixture. Explain how sources and difficulty serve
-  the intended use. Do not present a failure-selected suite as typical performance or promise
-  that a difficult task will fail before measuring it.
-- **Outcomes and priorities:** task success (state whether solved rate, all-check pass rate or
-  another criterion), specific behavior, safety, cost, latency or another relevant measure.
-  Establish which drive the decision, which are guardrails, and which are informational. A
-  budget for conducting evaluation does not establish a preference for cheaper agent operation.
-  Do not invent weights or resolve an uncovered tradeoff for the user.
+- **Intended use.** Clarify whether the goal is finding weaknesses, estimating everyday
+  reliability, detecting regressions, selecting a product or improving a workflow.
+  Choosing participants or setups alone leaves that open.
+- **Selection.** Explain how sources, difficulty and the mix of representative tasks,
+  known failures and difficult probes serve that goal. Disclose selection bias.
+  Never report failure-selected results as typical or promise that a hard case will fail.
+- **Priorities.** Define success (solved rate, all-check pass rate or another measure).
+  Identify objectives, guardrails and informational metrics. Leave unresolved weights
+  and tradeoffs to the user. Evaluation budget alone says nothing about runtime preferences.
 
-Inspect the request, evidence and existing agreements first. Ask only about consequential gaps,
-with a recommendation and its effect on the approach; use the interaction guidance below. Record
-inferred choices as assumptions rather than user-confirmed decisions. A clear deterministic fix
-needs no unrelated questionnaire. Exploration can leave later choices explicitly open while
-settling what the exploration should learn; pause only dependent work.
-
-Carry the answers into sources, scenarios, instrumentation, sampling, acceptance and reporting.
-For relevant cost or latency comparisons, define the boundary before dependent measurements:
-agent work versus setup/judging overhead, per attempt versus per solved task, and the response
-or completion time that matters. Use available recorded metrics, disclose gaps and limit claims
-when the requested measure is unavailable. Reuse existing decision records and agreements; no
-additional form is required. Scenario approval or reviewer delegation does not settle an
-uncovered user preference.
+Apply those choices to scenarios, instrumentation, sampling, acceptance and reporting.
+Before cost or timing comparisons define what counts (agent work, setup, judging),
+the unit (attempt or solve) and the relevant response or completion event. Disclose
+missing metrics and limit claims accordingly.
 
 ## Working with the user
 
-RELAI is something the user steers, not a black box.
-
-- **Approval points.** Get approval for consequential choices needed for the current request
-  when existing instructions do not cover or delegate them. These can include risk dispositions
-  or priorities, test scenarios, grader previews before freezing, and the improvement agreement.
-  Reporting findings and recommendations does not itself require approval. After clarifications,
-  complete the requested work; resolving a decision does not request a later stage. Restate
-  consequential changes after discussion.
-- **Delegated approvals.** The build approvals (an `eval` scenario table and grader preview; a
-  `coding-evals` task list and check preview) can be delegated to a fresh independent review.
-  When neither an agreement, a loop contract's approvals setting, nor `decisions.md` says how
-  involved the user wants to be, offer this once at the first build checkpoint and record the
-  answer in `decisions.md`. Wherever this guidance says "delegated", that record counts as much as
-  an agreement.
-- **Recommendation first.** Ask with the host's structured question tool when it has one (for
-  example `AskUserQuestion` or `request_user_input`), otherwise in ordinary chat, your
-  recommendation first. Pause only work that depends on the answer.
-  Never ask the user to edit a file to answer. Append every answer to `decisions.md`, and every
-  consequential choice you made yourself as an assumption.
-- **Clear questions.** State the decision and why it matters in the user's terms; explain
-  unfamiliar terms through their practical effect. Separate findings and proposed defaults from
-  choices needing an answer. Give concrete options, their consequences and a recommendation when
-  supported; make clear what the answer approves and what can wait. Each prompt should make sense
-  on its own. Batch related choices at a checkpoint, but give independently answerable choices
-  separate prompts or labeled rows rather than compressing them into one sentence.
-- **Unfinished decisions.** Recording a consequential open question does not replace asking it.
-  Bring unresolved choices relevant to the request forward at a useful checkpoint for resolution
-  or explicit deferral, even when independent work can finish without them. Explain what the
-  answer would change, including excluded coverage or proposed follow-up such as additional
-  evals. An answer does not itself authorize that follow-up or further spending. Inspect existing
-  questions on subsequent requests; resurface those that affect the work, become actionable or
-  challenge an earlier assumption. Respect explicit deferrals rather than repeating an unchanged
-  backlog; retain their scope and a useful reason or condition for revisiting them.
-- **Connected review.** Chat brings decisions to the user's attention; a review app supplies
-  evidence and annotation context; the board provides continuity. Use the same underlying items
-  and recorded outcomes across these surfaces, with stable references to sources and reviewed
-  artifacts. Link directly to the relevant item or view when supported, rather than just the app
-  homepage. Apply answers given in either surface to the authoritative records and reconcile
-  stale views before asking again. Acknowledge what the input changed, what remains unresolved,
-  and any proposed follow-up. Keep comments, run verdicts, policy decisions and approvals distinct.
-  Record an approval's subset, reviewed revision or content identity, and any limits in the
-  existing decision record; reassess affected approvals when that material changes. A comment,
-  reviewed marker or partial approval does not approve other items or unseen scoring.
+- **Approval points.** Confirm consequential choices outside existing authorization,
+  including priorities, scenarios, grader previews and improvement agreements.
+  Report findings directly. Restate consequential changes after discussion and finish
+  the request. Clarification alone never authorizes a later stage.
+- **Delegated approvals.** Users may delegate scenario or task selection and scoring
+  previews to fresh independent review. Check agreements, loop settings and `decisions.md`.
+  If participation is open, offer delegation once at the first build checkpoint.
+  Record the answer in `decisions.md`. Reuse settled choices while they still apply.
+- **Recommendation first.** Use the host's question tool when available, otherwise chat.
+  Explain the decision and practical consequences in plain language. Lead with a supported
+  recommendation. Distinguish findings, defaults, what the answer approves and what can
+  wait. Group related decisions but keep each independently answerable. Never require
+  a file edit to reply. Append answers and consequential assumptions to `decisions.md`.
+- **Unfinished decisions.** Raise consequential open questions at a useful checkpoint,
+  including nonblocking ones. Explain coverage gaps and follow-up implications. Resolve
+  or explicitly defer each. Record when to revisit it. Check existing items on later
+  requests and resurface only relevant, actionable or changed questions.
+- **Connected review.** Use stable references across chat, app and board. Link directly
+  to the item and its evidence. Apply answers from any surface to the authoritative
+  record. Reconcile stale views before asking again. Explain changes and remaining work.
+  Distinguish comments, verdicts, policy and approvals. Record the approved subset,
+  revision and limits. Reassess affected approvals after changes. Reviewed markers
+  and partial approvals never cover unseen scoring or other items.
 - **When the user is asked.** Questions wait for a natural moment; only a blocking item
   interrupts a step.
 
@@ -371,101 +302,61 @@ RELAI is something the user steers, not a black box.
   | Each `loop` iteration's digest | Everything pending; a blocking item is asked at once, and only it pauses the loop |
   | Whenever the user asks | Everything pending |
 
-  Size the sitting by actual decision effort, not the number of prompts.
-  A table with many independent judgments is not automatically one small question. Group related
-  decisions or recommend a useful top batch, with explicit bulk recommendations where appropriate.
-  Prioritize blocking items, likely failures, judge checks, then open questions and the rest.
-  Close moot items first (`docs/files.md`, `feedback.md`), say how many remain, and leave
-  them on the board. An answer of "later" leaves an item pending.
-- **Reviewable handoffs.** Separate findings to understand from items needing a verdict, decision
-  or approval. Lead with the substantive findings and offer a deeper explanation or evidence
-  walkthrough without requiring sign-off on an analysis. For review items, explain the judgments
-  needed and recommend a manageable first batch; offer a guided chat walkthrough or a suitable
-  existing app, with the relevant location and what to do there. File links supplement this
-  invitation rather than assigning an unexplained document-reading task. When traces need the
-  user's review, such as runs to give feedback on or the source episodes behind findings, check
-  the existing app's actual capabilities and offer a review app (the `trace-review` skill), even
-  for a few traces. When more traces need review than the [review app threshold](#defaults) and
-  no existing app supports that review, build or extend one with the `trace-review` skill without
-  waiting for an answer, then tell the user where it is and what to review there. Keep chat
-  available and do not make the app a prerequisite. When approval is needed, ask for the current
-  subset's concrete decision rather than only offering help later.
-- **Updates.** Lead with the answer or decision, uncertainty and the next useful action; put
-  optional future mechanics and supporting detail afterward or in existing files. When another
-  action is useful, name it and why; a completed request need not be routed into another stage.
-  Update `STATUS.md` when using RELAI-managed state.
-- **Closing summary.** When a skill's work for the request ends, tell the user what you produced
-  and how you produced it. Name each thing you made or changed (for example evals, tasks, graders,
-  run results, wiki pages, a review app or changes to the agent) and where it lives. Describe the
-  process at a high level: the sources you examined, how you checked the work (such as grader
-  previews, pilot runs or independent review) and what the user approved or delegated. Say how
-  thorough it was: what it covered, what it left out or could not check, and how much evidence
-  supports each result, with counts read from records. Explain resource-limited outcomes and
-  useful follow-up under [resources and expectations](#resources-and-expectations).
-  Keep it short enough to read at a glance
-  and link to files for detail.
-- **Counts come from records.** Trial counts, outcomes and recorded spend that you report or put on the
-  board are read from the runs' recorded results (`bin/summarize.py` reads them for the supplied
-  runners, including runs in progress), never from memory or estimates. Missing cost records are
-  unknown, not zero. Remaining authorized allowance may be reported from recorded limits and
-  usage, with its unit and scope. It is not a completion forecast. Do not report a percentage
-  complete or an unsupported estimate of time to completion.
-  Establish spending visibility before scaling up. When agents omit usage, use authorized
-  provider records where available: isolate compared runs by key or run them sequentially on a
-  key without unrelated traffic so usage deltas are attributable. Distinguish recorded token
-  usage, estimated cost and provider-recorded charges; retain unknown spending when attribution
-  is unavailable. Label cost computed from token usage and prices as an estimate.
-- **Cost before spend.** Before any paid run, state trials × attempts and the cost and time per
-  trial, measured from a previous trial when one exists, otherwise marked as an estimate. For a
-  long run, tell the user how to follow it themselves (`bin/summarize.py` on its run directory or
-  the runner's own output), and report when it ends.
+  Group by decision effort. Recommend manageable batches or bulk choices. Prioritize
+  blockers, likely failures, judge checks, then other questions. Close moot items first
+  (`docs/files.md`, `feedback.md`). Report the remaining count on the board. Keep
+  deferred items pending.
+- **Reviewable handoffs.** Lead with findings and distinguish decisions needing a
+  verdict. Recommend a first batch and offer guided chat or a suitable app. Link to
+  the relevant view, explain what to inspect and ask for the current decision.
+  For trace feedback or source episodes, check the existing app and offer the
+  `trace-review` skill even for small batches. Above the [review app threshold](#defaults),
+  if no suitable app exists, build or extend one immediately and explain where to
+  review. Keep chat available throughout.
+- **Updates.** Lead with the answer, uncertainty and next useful action. Update `STATUS.md`
+  for RELAI-managed state. Keep optional detail in linked records.
+- **Closing summary.** Name deliverables and locations, sources, checks, approvals and
+  delegations. State coverage, evidence counts, limits and useful follow-up. Link details.
+- **Counts come from records.** Read counts, outcomes and spend from results, including
+  during runs (`bin/summarize.py` for supplied runners). Report remaining allowance in
+  its recorded units and scope. Avoid completion percentages and unsupported forecasts.
+  Check spend visibility before scaling. If usage is missing, use authorized provider
+  records when available. Isolate runs by key or sequential use without unrelated traffic.
+  Distinguish tokens, price-based estimates and actual charges. Unattributable spend
+  remains unknown.
+- **Cost before spend.** Before paid runs state trials × attempts and cost and time per
+  trial, using past measurements where available and labeling estimates. For long runs
+  show how to monitor progress via the runner or `bin/summarize.py` and report completion.
 
 ### Resources and expectations
 
-Reuse the request and covering agreement to establish the objective, guardrails, authorized scope
-and resource allowance. Clarify uncovered intent or required spending authorization before
-dependent work; use the [interaction guidance](#working-with-the-user) for questions. Further
-resources require new authorization; whether more might become available later need not be
-settled at intake. How the coding agent plans experiments within an improvement agreement is in
-the `improve` skill.
+Reuse existing records and instructions for objectives, guardrails, allowed methods,
+scope, resources, check-ins and delivery. Record consequential decisions there. Ask
+before exceeding authority or changing limits. Respect restrictions throughout. The
+`improve` skill covers experiment planning.
 
-Honor explicit user restrictions on methods, counts, check-ins or delivery. Ask when work requires
-an unresolved user preference, an uncovered action or a change to objectives, scope, constraints or
-limits. Preserve those boundaries when choosing how to investigate and verify. Record the agreement
-and consequential decisions in existing project records; no extra form is needed.
+Identify relevant caps (money, active or elapsed time, attempts), scope and whether
+they are cumulative or additional. Keep experiment allowances separate from runtime
+limits on the evaluated agent. Changing runtime limits needs applicable authorization
+and comparability checks.
 
-Name the relevant limits and what they cover, such as money, active work time, elapsed time or
-attempts, and whether they are cumulative or additional. Do not require every kind of cap for
-every task. Keep experiment resources separate from the evaluated agent's runtime limits; changing
-the latter can change what is measured and needs the applicable authorization and comparability checks.
+Before the first parallel trials or judges, confirm a maximum with the user across
+all batches and judge runs. Recommend concurrency using free memory, measured runner
+footprint, provider limits and available time. Explain speed versus memory pressure,
+disruption and failures, including local load from remote trials. Keep all work
+stoppable, including remote jobs. Stop only processes you started.
 
-Before the first run that executes trials or judges in parallel, have the user confirm a maximum
-concurrency. Parallel runs load the machine that starts them, even when trials execute remotely,
-and the provider's rate limits; too many at once can exhaust its memory, disrupt other work on it
-and fail trials. Recommend a value from the machine's free memory, the measured footprint of one
-runner process, the rate limits and the time allowance, and explain the tradeoff between finishing
-sooner and those risks. The maximum covers everything running at once, across batches and judge
-runs. Start parallel runs so that you can stop all of them, including their remote work, and stop
-only the processes you started: another session on the machine may be running the same tools.
+Before substantial spend, assess feasibility from comparable records or an authorized
+pilot. Distinguish estimates and uncertainty from usage. If the allowance limits the
+result, recommend a narrower scope, different measurement effort or justified extension.
+Continue independent work. Reassess when costs, failures or another revision change
+the expected outcome or capacity for final verification. Raise tradeoffs while the user
+can redirect work. Overruns, transfers and resets require new authorization.
 
-Before substantial spending, use comparable records or an authorized pilot to assess feasibility.
-Explain when the allowance is likely to support only a narrower result, with estimates and their
-uncertainty distinguished from recorded usage. Recommend a useful choice, such as narrower scope,
-different measurement effort or a justified extension. Continue covered work while awaiting a
-choice when it does not depend on the answer. Do not repeat budget questions that existing
-instructions settle.
-
-Reassess when observed costs, failures or another proposed revision materially change what can be
-established, including the capacity left for final verification. Raise that tradeoff while the
-user can still redirect the work. All caps remain binding until changed by authorization: a
-possible follow-up does not permit overruns, transfers between pools or resets.
-
-At a limit or stopping point, report which constraint mattered, what was established and what
-remains unsupported. Recommend further resources only for a credible investigation or measurement
-that could change the decision, explaining the expected learning and uncertainty rather than
-promising an improvement. If broken measurement, or a missing approach after generating
-proposals, is the bottleneck, explain what must change before more repetitions would help. An inconclusive result or no accepted change
-can be the appropriate outcome.
+At stopping points state the binding constraint, findings and unsupported conclusions.
+Recommend more resources only for a credible step that could change the decision. Explain
+what it could teach and any measurement defect or missing approach that must be resolved
+first. Report inconclusive results or no accepted change when warranted.
 
 ### Host notes
 

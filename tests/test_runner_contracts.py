@@ -1,22 +1,11 @@
 """Selection, runner-aware contracts and prerequisite checks, using synthetic local fixtures."""
 import contextlib
-import importlib.util
 import io
 import json
 import sys
 import unittest
 from unittest.mock import patch
-from pathlib import Path
-from helpers import Repo, TEMPLATE, GOOD_TASK_TOML, harbor_job, harbor_trial, trajectory
-
-
-def module(name):
-    path = TEMPLATE / "bin" / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(f"relai_{name}", path)
-    result = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = result
-    spec.loader.exec_module(result)
-    return result
+from helpers import Repo, harbor_job, harbor_trial, trajectory, load_checker
 
 
 class ComparisonTest(unittest.TestCase):
@@ -107,7 +96,7 @@ class RunnerContractTest(unittest.TestCase):
         self.assertIn('[runner] must be a table', out.stdout)
 
     def test_scoring_threshold(self):
-        common = module('_common')
+        common = load_checker('_common')
         self.assertIsNone(common.pass_mark({}))
         self.assertIsNone(common.pass_mark({'harbor': {'pass_mark': 0.8}}))
         self.assertEqual(common.runner_settings(self.repo.relai), ('harbor', 'container'))
@@ -133,7 +122,7 @@ class RunnerContractTest(unittest.TestCase):
         self.config()
         path = self.repo.write('trajectory.json', json.dumps(trajectory([
             {'source': 'user', 'message': 'hello'}, {'source': 'agent', 'message': 'hi'}])))
-        checker = module('check_trajectory')
+        checker = load_checker('check_trajectory')
         with patch.object(sys, 'argv', ['check_trajectory.py', str(path), '--relai-dir', str(self.repo.relai)]), \
              patch.object(checker, 'harbor_validate', side_effect=AssertionError('Harbor invoked')), \
              contextlib.redirect_stdout(io.StringIO()):

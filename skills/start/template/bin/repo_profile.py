@@ -1,52 +1,27 @@
 #!/usr/bin/env python3
-"""Check a repository profile: install the repository in a container, then run its commands offline.
+"""Install a repository in a container and check its profile commands offline.
 
-Usage:
-  python3 relai/bin/repo_profile.py <repo key> [--commit REV ... | --branch NAME] [--repeat N] [--plan]
-          [--jobs N] [--shared-history] [--cpus N] [--memory-mb N]
-          [--fresh] [--engine docker|podman]
-  python3 relai/bin/repo_profile.py <repo key> --clean
+Use Git and a Docker-compatible CLI or Podman. The check reads repos/<key>/profile.toml
+and works on a bare copy under work/screening/<key>/repo.git. It calls no model.
+Install runs with network access. Each command runs as the profile user with its
+environment in a fresh offline container. Match CPU and memory limits to the tasks.
 
-A profile is relai/repos/<key>/profile.toml (docs/files.md, *A repository profile*): what every coding task
-built from the repository <key> of [coding_evals].repos shares. This check takes the repository at --commit
-(default: the tip of the branch its HEAD names, or of --branch), and:
+An invalid profile, failed install, timeout or command exit 126 or 127 fails the check.
+Inspect other nonzero or inconsistent exits for known failures. Check files left in
+the workspace before setting ignore_changes. Results go to work/profiles/<key>.json.
 
-  1. starts a container from the profile's image (or builds its dockerfile), copies the checkout to the
-     workspace and runs `install` as the profile's user, with the network on;
-  2. saves that container as an image, and keeps it for screen.py replay (see below);
-  3. runs each of [commands], --repeat times each, as the profile's user with [env] set, every run in a
-     fresh container from that image with no network;
-  4. lists what install and the commands left or changed in the workspace (`git status --porcelain --ignored`).
+For multiple starts, repeat --commit. The first gets a retained installation, others
+get temporary installs and results under starts. For shared checkout layers use the
+same starts and --shared-history with scaffold.py.
 
-It fails (exit 1) when the profile is malformed, install fails, or a command does not finish within its
-timeout or cannot run (exit 126 or 127): an agent offline in a task would meet the same. A command that
-exits with another code, or with different codes across repeats, is reported as a notice, since tests that
-fail or flake at this commit belong in known_failures. Left files are a notice too: a task lists them in
-ignore_changes, or the profile stops creating them.
+The check reuses an installation for the exact commit when the base image content
+(or Dockerfile inputs), environment, install command, workspace and user match.
+With install_files, screen.py replay can also reuse it across commits with identical
+install inputs, removing tracked files missing from the target tree before replay.
 
---plan prints the steps and runs nothing. Otherwise it writes relai/work/profiles/<key>.json with the
-profile's digest, the commit and every result. The source repository is never changed: the check works from
-a bare copy under relai/work/screening/<key>/repo.git, which screen.py shares. It needs git and a docker- or
-podman-compatible container engine, removes its containers (also on Ctrl-C or SIGTERM; after a kill -9 or
-a crash, remove `relai-controls-*` containers by hand), and calls no model.
-
-Repeat --commit for distinct preselected starts. --jobs bounds concurrent checks (default one).
-With --shared-history, prepare a common ancestor layer once, then advance each private checkout
-with its own increment before install. Use the same starts and flag with scaffold.py for layer reuse.
-The first commit supplies the usual profile and kept image. Extra starts get temporary installs and
-their own offline results under starts in the same record. --cpus and --memory-mb limit each offline
-command. Use the same limits as the tasks.
-
-The installed image is kept so the same install is not repeated: screen.py replay starts from it when the
-profile's base image (by content, so a tag that moved counts as changed; for a profile Dockerfile, the
-files beside it), [env], install, workspace and user are unchanged and the commit is the same. When the
-profile lists install_files (the files install reads, such as a lockfile and its manifest), an image is
-reused for any commit where those files are identical, and replay first removes from the workspace every
-file the image's commit tracks that the replayed tree does not hold. This check reuses a kept image while
-the commit and setup both match. Use --fresh to install again. At most 3 images are kept per
-repository, listed in relai/work/screening/<key>/prepared.json. For an image profile the last shared
-checkout before install is kept beside them in history-image.json. --clean removes both kinds of images. Install and the
-commands are the repository's own code: they run only inside the container.
+Under work/screening/<key>/, prepared.json lists up to three retained images and
+history-image.json tracks the shared checkout for image profiles. --clean removes
+both kinds. After a crash, check for leftover relai-controls-* containers.
 """
 
 from __future__ import annotations
@@ -63,13 +38,15 @@ import tempfile
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import REPO_KEY_RE, dir_digest, file_sha256, evals_config, exit_on_sigterm, fail, load_json, load_profile, profile_digest, profile_dir, relai_root, repo_root
-from _history import History, advance, checkout_layers, checkout_tag, git, link
-from controls import Engine, Stoppable, find_engine, warn_contention
+from _common import (
+    REPO_KEY_RE, dir_digest, evals_config, exit_on_sigterm, fail, file_sha256, json_digest, load_json, load_profile,
+    profile_digest, profile_dir, relai_root, repo_root, save_json, utc_now,
+)
+from _history import History, advance, checkout_layers, checkout_record, checkout_tag, git, link
+from _engine import Engine, Stoppable, find_engine, warn_contention
 
 INSTALL_TIMEOUT = 3600
 KEPT_IMAGES = 3
@@ -148,7 +125,7 @@ def install_key(engine: Engine, relai_dir: Path, key: str, profile: dict, git_di
                             capture_output=True, text=True).stdout.strip() for path in profile["install_files"]]
     reads = [built_from, profile["env"], profile["install"], profile["workspace"], profile["user"],
              files if profile["install_files"] else commit]
-    return hashlib.sha256(json.dumps(reads, sort_keys=True).encode()).hexdigest()[:16]
+    return json_digest(reads)[:16]
 
 
 def installed(engine: Engine, relai_dir: Path, key: str, profile: dict, git_dir: Path, commit: str,
@@ -175,10 +152,10 @@ def installed(engine: Engine, relai_dir: Path, key: str, profile: dict, git_dir:
             kept.remove(match)
         kept.append({"key": wanted, "image": image, "commit": commit, "left": result.get("left", []),
                      **({"shared_base": history.base} if history else {}),
-                     "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+                     "at": utc_now()})
         for entry in kept[:-KEPT_IMAGES]:
             engine.remove_image(entry["image"])
-        path.write_text(json.dumps(kept[-KEPT_IMAGES:], indent=1) + "\n", encoding="utf-8")
+        save_json(path, kept[-KEPT_IMAGES:], indent=1)
         return image, commit, result
 
 
@@ -196,7 +173,7 @@ def clean(engine: Engine, relai_dir: Path, key: str) -> int:
     for entry in entries:
         engine.remove_image(entry["image"])
     path.unlink(missing_ok=True)
-    checkout = path.with_name("history-image.json")
+    checkout = checkout_record(relai_dir, key)
     if checkout.is_file():
         removed = remove_checkout(engine, key, load_json(checkout))
         checkout.unlink()
@@ -355,12 +332,9 @@ def shared_checks(engine: Engine, relai_dir: Path, key: str, profile: dict, git_
         if source_id and all(row["ok"] for row in results.values()) and engine.image_id(base) == source_id:
             record = {"image": tag, "id": engine.image_id(tag), "source": source_id,
                       "recipe": hashlib.sha256(recipe.encode()).hexdigest(), "commit": history.base, "bundle": bundle_hash}
-            path = prepared_path(relai_dir, key).with_name("history-image.json")
+            path = checkout_record(relai_dir, key)
             previous = load_json(path) if path.is_file() else {}
-            with tempfile.TemporaryDirectory(dir=path.parent) as folder:
-                temp = Path(folder) / path.name
-                temp.write_text(json.dumps(record, indent=1) + "\n")
-                temp.replace(path)
+            save_json(path, record, indent=1)
             keep = True
             if previous:
                 remove_checkout(engine, key, previous)
@@ -384,7 +358,7 @@ def check_starts(engine: Engine, relai_dir: Path, key: str, profile: dict, git_d
             finally:
                 engine.remove_image(image)
         return {"commit": commit, **({"shared_base": profile["history"].base} if "history" in profile else {}),
-                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "at": utc_now(),
                 "ok": not outcome["failed"], **outcome}
 
     if len(commits) == 1:
@@ -483,11 +457,7 @@ def main() -> int:
     record = {"repo": args.key, "profile": digest, "engine": engine.cli, "limits": limits,
               "repeat": max(1, args.repeat), **results.pop(commit), "starts": results}
     out = relai_dir / "work" / "profiles" / f"{args.key}.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=out.parent) as folder:
-        path = Path(folder) / out.name
-        path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-        path.replace(out)
+    save_json(out, record)
     print(f"{'PASS' if ok else 'FAIL'}: profile {args.key} at {commit[:12]}; wrote {out}")
     return 0 if ok else 1
 

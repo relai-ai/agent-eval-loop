@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 import io
 from pathlib import Path
 import tempfile
 import unittest
 
+from helpers import PLUGIN, load_script
 
-spec = importlib.util.spec_from_file_location(
-    "ci_runner", Path(__file__).resolve().parents[1] / ".github" / "scripts" / "run_tests.py"
-)
-ci_runner = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ci_runner)
+ci_runner = load_script(PLUGIN / ".github/scripts/run_tests.py")
 
 
 class CiRunnerTest(unittest.TestCase):

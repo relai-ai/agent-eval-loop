@@ -5,161 +5,119 @@ description: Continuously improve an AI agent under one agreement, repeating int
 
 # Loop: learn from new traces, fix, repeat
 
-Inspect existing evidence and runners. Read `relai/README.md`, or the bundled
-[terms](../start/template/README.md#terms) when absent; use the [start skill](../start/SKILL.md)
-for needed managed records without rebuilding working infrastructure. This skill coordinates
-learning and verified improvement across the `discover`, `eval` and `improve` skills
-under one contract.
-
-**The flow below is a starting point.** Adapt, reorder, repeat or skip activities when that
-better serves the request and the evidence, and load stage guidance only when relevant. The agreed
-scope, budget, authorization, evidence requirements and stage rules still bind.
-
-Goal: useful learning and evidence-backed improvement with human judgment used where needed.
-Every kept change has comparable evidence, regression checks and its confidence tier; every
-candidate decision is recorded with its reason. An investigation can produce useful knowledge
-without a code change.
-Maintain that knowledge when it helps future work under the
-[shared policy](../start/template/README.md#maintain-useful-knowledge); do not fill an iteration
-with artifact updates that add no durable value.
+Coordinate `discover`, `eval` and `improve` under one contract. Inspect existing evidence
+and runners. Read `relai/README.md` or the bundled [terms](../start/template/README.md#terms).
+Use [start](../start/SKILL.md) only for needed managed records. Reuse project records
+that preserve authorization, decisions and evidence instead of duplicating state.
 
 ## Two levels: learning iterations and experiments
 
-- An **iteration** is a learning cycle started by a credible learning opportunity: new inputs, an
-  unresolved question, or a useful experiment using existing evidence. It need not include trace
-  intake, new tests or code changes.
-- An **experiment round** happens inside an iteration ([improve: improve-loop](../improve/references/improve-loop.md)). It can produce learning without a patch. Accepted candidates
-  become the incumbent; other exploration remains isolated.
-
-A round cap counts experiment rounds, including diagnosis; report candidate attempts separately.
+- An **iteration** starts with a learning opportunity, such as new inputs, an unresolved
+  question or a useful experiment on existing evidence. An investigation alone may
+  produce [durable knowledge](../start/template/README.md#maintain-useful-knowledge).
+- An **experiment round** within an iteration can include diagnosis without a patch.
+  Count these rounds toward any round cap and track candidate attempts separately.
+  Accepted changes become the incumbent. Keep other experiments isolated.
 
 ## Done when
 
-The paths below describe RELAI-managed records. Existing project contracts, iteration history,
-candidate decisions and reporting may serve the same purpose when authorization and evidence
-remain inspectable and recoverable; do not create duplicate state merely to match these filenames.
-
-- **The contract was approved** (below) and saved in `relai/records/loop/state.json`
-  (`relai/docs/files.md`), with a line in `decisions.md`.
-- Before claiming an improvement, a comparable baseline exists for the objective and guardrails,
-  measured or reused with a rationale. Investigation without a candidate records its findings and
-  limits without an improvement claim.
-- Each iteration is appended to `state.json` under `iterations`; each attempted candidate has a
-  `relai/changes.md` entry.
-- The loop stopped on a stopping condition, and you reported: the iterations run and what
-  started each, experiments run, candidates tried and kept, the applicable objective/guardrail
-  evidence and its limits, resource measurements,
-  the regressions caught and changes rejected (and why), the
-  user's decisions, total spend, benchmark coverage, and where the improved agent lives; the
-  final split of a benchmark only when authorized. Relevant managed state or equivalent project
-  reporting is current.
+- Save the approved contract in `relai/records/loop/state.json` (see `relai/docs/files.md`)
+  and note it in `decisions.md`. Append each iteration to `iterations` and record each
+  attempted candidate and decision in `relai/changes.md`.
+- Support improvement claims with comparable objective and guardrail evidence, including
+  the reason for reusing any baseline. For investigations, record findings and limits.
+- At a [stopping condition](#stopping-conditions-and-recovery), update project records
+  and report iteration triggers, experiments, candidates tried and kept, tiers, regressions
+  and reasons for rejection. Include objective and guardrail evidence and limits, resource
+  measurements, total spend, user decisions, benchmark coverage and delivery location.
+  Report the benchmark final split only when authorized.
 
 ## Establish the loop agreement
 
-Use the shared [purpose guidance](../start/template/README.md#establish-the-purpose) to connect
-the requested outcome, evidence selection and outcome priorities before dependent iterations.
-Carry covered choices forward; do not reopen them each iteration.
+Reuse a covering contract or establish one before starting. Apply the shared
+[purpose guidance](../start/template/README.md#establish-the-purpose) and
+[improvement agreement](../improve/SKILL.md#establish-the-improvement-agreement) to set
+the objective, guardrails, bounds, evidence requirements, scope and delivery rule.
+Carry decisions forward. Ask only about uncovered consequential choices and changed
+boundaries before dependent work. Include the following in the contract.
 
-Reuse an existing contract covering these choices. Ask only for missing consequential choices
-or changed boundaries; establish a new contract before starting when none exists. The contract is
-the improvement agreement (`relai/README.md`, Terms) and supplies the authorization for the
-stage decisions it covers. It is not approval to skip an uncovered consequential decision.
-
-- **Objective and guardrails:** what improves (test pass rate, or cost or latency with scores
-  held), and the guardrails with their bounds and evidence requirements.
-- **Scope:** what may change (prompts, tool descriptions, skills, memory or context
-  construction, retry logic, agent code, model settings) and what is off-limits.
-- **Inputs:** the trace folder or stream to learn from, if any, the test suites in play, and any
-  benchmarks (with any agreed held-out sample and batch size per iteration). When traces will be
-  triaged by a model, the provider and model, and the user's authorization to send trace text to
-  it ([discover: trace-triage](../discover/references/trace-triage.md)); with that and the budget,
-  the loop runs triage beyond the pilot size (`--yes` for the example script).
-- **Length:** the most iterations to run, or "until there is nothing new"; and any experiment
-  limit per iteration.
-- **Budget and evidence:** a ceiling for the loop and any per-iteration limits, covering agent
-  trials, judges and triage. Reuse the [shared resource expectations](../start/template/README.md#resources-and-expectations)
-  and the [improvement agreement](../improve/SKILL.md#establish-the-improvement-agreement) for the
-  intended outcome at each checkpoint and whether follow-up may be considered.
-  Measurement effort is chosen per decision ([eval: measure](../eval/references/measure.md)).
-- **When to ask the user** (recommend: only these): user intent is genuinely ambiguous; two
-  requirements conflict; a behavior is irreversible or safety-sensitive; a judge and the user's
-  past verdicts disagree; a product-policy decision is needed. They are asked as `relai/README.md`
-  says ("When the user is asked"); everything else proceeds and appears in the digest.
-- **Approvals:** `delegated` (default): fresh independent reviews stand in for scenario approval,
-  grader previews and task lists, as [delegated approvals](../start/template/README.md#working-with-the-user)
-  describe; or `supervised`: the user approves each scenario table, grader preview and kept change
-  individually. Inside the loop this setting answers the build skills' "how involved" question.
-- **Check-ins:** a short digest after every iteration (default), or only at the end.
-- **Watch mode** (optional): instead of stopping when nothing is new, re-check the trace source
-  on a schedule the user sets up and start an iteration only when new traces or answers have
-  arrived. A check that finds nothing new exits quietly; report any host/model usage rather than
-  promising that a scheduled check is free.
-- **Delivery:** kept changes accumulate on a branch for review (default), never in the user's
-  working tree unless the contract says so. The contract records the improve skill's delivery rule
-  ([improve: Evidence and delivery](../improve/SKILL.md#establish-the-improvement-agreement)).
+- **Inputs.** Specify trace sources, suites and benchmarks, including any held-out sample
+  and batch size per iteration. For [model triage](../discover/references/trace-triage.md),
+  establish provider, model and permission to send trace text. With permission and
+  budget, triage beyond the pilot size (`--yes` for the example script).
+- **Length and budget.** Set an iteration limit or run until nothing new remains.
+  Include any experiment limits per iteration. Set an overall ceiling and any
+  per-iteration limits covering trials, judges and triage. Apply the
+  [resource policy](../start/template/README.md#resources-and-expectations) at checkpoints
+  and choose [measurement effort](../eval/references/measure.md) per decision.
+- **Questions.** Recommend asking about ambiguous intent, conflicting requirements,
+  irreversible or safety-sensitive behavior, judge disagreements with user verdicts,
+  and product policy. Use the [interaction guidance](../start/template/README.md#working-with-the-user).
+  Include routine decisions in the digest.
+- **Approvals.** With `delegated` (default), fresh independent reviews cover scenario
+  tables, grader previews and task lists under the shared delegated approval rules.
+  With `supervised`, the user approves each scenario table, grader preview and kept
+  change individually. Carry this choice into the build skills.
+- **Check-ins.** Send a short digest after every iteration (default) or only at the end.
+- **Watch mode** (optional). On the user's schedule, check the trace source and start
+  an iteration only for new traces or answers. Exit quietly if nothing changed.
+  Account for any host or model usage.
+- **Delivery.** Accumulate kept changes on a branch for review by default. Use the
+  user's working tree only if the contract permits it.
 
 ## The locked kernel
 
-Hold measurement meaning and relevant comparison conditions stable within an iteration: frozen
-tests and their evaluators, the held-out set, and the acceptance and delivery rules. Budget and
-authorization also stay binding. Supporting implementation repairs or improvements may proceed
-within scope under
-the shared [adaptation policy](../start/template/README.md#adapting-supplied-implementations);
-changes to measurement meaning require controlled repair and comparable starting evidence. New tests join
-only at an iteration's start, after their fresh review and freeze, and get a baseline on the
-incumbent before any candidate is compared with them. The loop may propose a change to the
-kernel (a rubric repair, a retired test, a new budget); only authorization covering that change permits it.
+Within an iteration, hold comparison conditions, frozen tests, evaluators, held-out set,
+acceptance and delivery rules stable. Change these or the budget only with covering
+authorization. Follow the [adaptation policy](../start/template/README.md#adapting-supplied-implementations)
+for in-scope implementation changes. Changes to measurement meaning need controlled
+repair and a comparable baseline. Add tests only at iteration start after fresh review
+and freeze. Measure the incumbent on them before comparing candidates.
 
 ## Suggested learning flow
 
-With adequate evaluations, begin at improvement; diagnosis may return to discovery when an
-ambiguity appears. Record adaptations that affect evidence, scope or delivery. Keep the real
-dependencies: comparable evidence precedes improvement claims, delivered revisions need
-verification, and measurement changes go through the locked kernel.
+Adapt the order, repeat or skip activities within the contract and stage rules. Load
+guidance as needed. With adequate evals, start at improvement and return to discovery
+if ambiguity emerges. Record adaptations affecting evidence, scope or delivery.
 
-0. **What is worth learning next?** New traces or answers, uncovered behavior, missing
-   measurements, or a credible experiment on existing evidence. If none remains after generating
-   proposals ([improve-loop](../improve/references/improve-loop.md#generate-and-diversify-proposals)),
-   stop or wait in watch mode rather than repeating activities for their own sake.
-1. **Intake.** Triage traces that arrived since the last iteration ([discover: trace-triage](../discover/references/trace-triage.md); incremental by trace id) and read new feedback and answers.
-2. **Filter by usefulness.** Routine runs with no signal are archived. Durable knowledge goes to
-   the wiki: requirements from settled answers, evidence on risks, near misses. Reproducible
-   behavior becomes test proposals: runs the user's feedback judged wrong, uncovered situations, co-occurring weak
-   signals, harder rungs of tests the agent now passes. Questions the contract says to ask go to
-   open questions or `feedback.md` and are asked together; the loop does not wait on them, it works on everything else.
-3. **Grow the tests.** Build the strongest proposals (the `eval` skill): realistic, both
-   directions, a fresh review standing in for scenario approval and grader preview when the contract's
-   approvals are `delegated`, then freeze. Held-out tests are optional (the `eval` skill's Split rule).
-4. **Establish starting evidence** for the objective and guardrails: reuse comparable
-   incumbent runs or measure what is missing ([eval: measure](../eval/references/measure.md)). On
-   benchmarks, use exact development selections (`benchmark.py batch --case-ids ...`) plus any
-   agreed held-out sample; never the final split.
-5. **Experiment** as [improve: improve-loop](../improve/references/improve-loop.md) describes,
-   following the improve skill's [At each moment of measured work](../improve/SKILL.md#at-each-moment-of-measured-work);
-   alternatives follow its candidate-selection reference.
-6. **Verify the delivered candidate** with comparable before/after evidence and a fresh review of
-   the actual delivered diff.
-7. **Accept or roll back** at the end of the iteration by the improve loop's Acceptance and the
-   contract's delivery rule, judged over the iteration's delivered changes. Preserve the last
-   accepted incumbent and its tier, record dropped candidates as rejected, and reverify and review
-   the resulting diff. An accepted iteration is a new
-   generation of the agent.
-8. **Record and report.** Append the iteration to `state.json` (`relai/docs/files.md`), update `relai/STATUS.md`, and
-   send the digest: what started the iteration, what was learned, tests added, experiments and
-   candidate outcomes, comparable measurements and their limits, spend so far; then ask the
-   waiting questions.
-   Use the shared [reviewable handoff](../start/template/README.md#working-with-the-user) for
-   decisions or annotations: show their consequences and a useful chat or app review path.
-   Revisit relevant deferred questions when new evidence or the current work warrants it;
-   do not repeat an unchanged backlog or silently treat a nonblocking question as deferred.
+0. **Identify the opportunity.** Check new inputs, missing coverage and measurements,
+   and existing evidence. If [generating proposals](../improve/references/improve-loop.md#generate-and-diversify-proposals)
+   reveals no useful work, stop or wait in watch mode.
+1. **Intake.** [Triage new traces](../discover/references/trace-triage.md) by trace ID.
+   Read new feedback and answers.
+2. **Filter by usefulness.** Archive routine runs. Update the wiki with settled requirements,
+   risks and near misses. Propose reproducible tests from user corrections, coverage gaps,
+   co-occurring weak signals or harder variants of passing tests. Record pending decisions
+   in open questions or `feedback.md`. Ask together while continuing independent work.
+3. **Grow the tests.** Use [eval](../eval/SKILL.md) to test the strongest proposals in
+   both directions under relevant conditions. Follow contract approvals before freezing.
+   Held-out tests are optional under the split rule.
+4. **Establish starting evidence.** Reuse comparable incumbent runs or measure gaps.
+   On benchmarks use exact development selections (`benchmark.py batch --case-ids ...`)
+   and any agreed held-out sample. Reserve the final split for final assessment.
+5. **Experiment.** Follow [At each moment of measured work](../improve/SKILL.md#at-each-moment-of-measured-work)
+   and [improve-loop](../improve/references/improve-loop.md), including candidate selection.
+6. **Verify delivery.** Compare before and after, check regressions and obtain fresh
+   review of the actual diff.
+7. **Accept or roll back.** Apply [Acceptance](../improve/references/improve-loop.md#execute-and-assess)
+   and the delivery rule to the iteration's combined changes. Preserve the last accepted
+   incumbent and tier, record rejected candidates, and reverify and review any revised diff.
+   Each accepted iteration starts a new generation.
+8. **Record and report.** Update `state.json` and `relai/STATUS.md`. At the agreed check-in,
+   summarize the trigger, learning, tests added, experiments, candidate outcomes, comparisons,
+   limitations and cumulative spend. Ask pending questions using the shared
+   [reviewable handoff](../start/template/README.md#working-with-the-user). Raise blockers
+   immediately. Seek explicit deferral and revisit deferred items when relevant.
 
 ## Stopping conditions and recovery
 
-Stop when the agreed objective or limits are reached, the user asks, blocking judgment is needed,
-or no worthwhile authorized experiment remains after generating proposals; stopping with resources
-left follows [improve-loop](../improve/references/improve-loop.md#record-learn-and-decide-what-comes-next),
-including its stated reason. Outside watch mode, do not start a new iteration
-on unchanged inputs merely to evade a round cap. Stalls, extensions and recovery after
-interruption follow [improve: improve-loop](../improve/references/improve-loop.md), and after earlier
-context was summarized, re-read the improve skill's *At each moment of measured work*; `state.json` is an
-orchestration summary, never evidence that a candidate ran or was accepted.
+Stop at the agreed objective or limits, on user request, when judgment blocks all work,
+or when no worthwhile authorized experiment remains after generating proposals. Follow
+[improve-loop](../improve/references/improve-loop.md#record-learn-and-decide-what-comes-next)
+for stalls, extensions and reasons for stopping with resources left.
+
+After interruption or summarization, reread
+[At each moment of measured work](../improve/SKILL.md#at-each-moment-of-measured-work)
+and [reconcile the checkpoint with evidence](../improve/references/improve-loop.md#recover-after-interruption).
+The loop summary cannot establish execution or acceptance. Never restart on unchanged
+inputs to reset a round cap.

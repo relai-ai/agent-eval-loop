@@ -9,7 +9,9 @@ Plugin updates do not replace files already copied into this project.
 - Compare upstream changes with the project's copy. Apply relevant differences, preserving
   local modifications and project data; never recopy the template over an existing `relai/`.
   Test affected guarantees and record which files were upgraded, their source, and validation.
-  Partial upgrades advance provenance only for those files; rollback restores files and provenance together.
+  Partial upgrades advance provenance only for those files. Roll back files and provenance together.
+- Include imported helpers when updating checkers. For example, `controls.py` uses `_common.py`,
+  `_engine.py`, `_history.py` and `_verifier.py`. Keep local changes when merging them.
 
 When an upgrade moves a managed path, move the project's existing files to match, or record the
 old location in `UPSTREAM.md`. For example, decision records moved from the uncommitted `work/`

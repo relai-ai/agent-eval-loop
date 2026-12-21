@@ -1,108 +1,74 @@
 # Mock a dependency
 
-Use the selected runner's integration, building a harness when needed ([harness](harness.md)).
-
-Goal: the agent runs for real with only the dependency's client boundary replaced, and evaluators
-can see what the agent tried to do.
+Use the selected integration or [build a harness](harness.md) as needed.
 
 ## Done when
 
-- Each mock is listed in `relai/harness/mocks/MOCKS.md` and journals every call, both as
-  `relai/docs/files.md` describes under Mocks.
-- In a trial, the agent's calls reach the mock, and calls to the real hosts fail instead of
-  escaping.
-- Evaluators that grade side effects (a refund issued, an email sent) read the journal rather than
-  the agent's claims.
-- The smoke test passes after the change, and any frozen test that gained a state file was
-  re-frozen under the *Frozen tests* rule.
+- Document every mock and journal every call under the [mock contract](../../start/template/docs/files.md#mocks).
+- Demonstrate in a trial that mocked calls reach the mock and its real hosts remain blocked.
+- Grade side effects such as refunds or sent email from the journal.
+- Pass the smoke test again. Re-freeze any frozen test gaining a state file under the
+  [frozen test rule](../../start/template/README.md#fixed-rules).
 
 ## Rules
 
-- Prefer running the real dependency inside the trial (the project's own compose file, image or
-  seed data) over mocking it.
-- Mock at the client boundary (a base URL, an MCP server command, the client function) through the
-  project's own configuration (`relai/README.md`, Fixed rules: *Mocks*).
-- Side effects must stay within authorized, isolated test dependencies or sandbox accounts.
-  Mock actions when a real dependency cannot meet those containment and authorization guarantees;
-  reachability alone does not authorize a production action.
+Prefer isolated real dependencies using project images, compose files or seeds. Confine effects
+to authorized test services or sandbox accounts. When real dependencies cannot meet those
+guarantees, use authorized mocks at the client boundary (base URL, MCP command or client
+function) through project configuration. Reachability cannot authorize production actions.
 
 ## Ask the user
 
-Ask only for mock choices or side-effect destinations not covered by existing authorization,
-naming the dependency and reason. Group related open choices when useful. If a mock is declined,
-use an authorized isolated real dependency when suitable; otherwise ask how trials should handle
-it. Do not substitute production actions for an unavailable mock or sandbox.
+Group uncovered mock choices and destinations. Name the dependency and reason for each.
+If declined, use a suitable authorized isolated dependency or ask how trials should handle it.
+Never substitute production actions.
 
 ## Approach
 
 ### Preserve the declared service contract
 
-A mock replaces the dependency at its client boundary. For an existing integration, preserve the
-interface and behavior the agent relies on:
+- Match server tool names, descriptions and input and output schemas.
+- For functions replace implementation only. Preserve names, signatures, docstrings and schemas.
+- Reproduce handled error types and shapes. Deliver service failures through the real interface
+  instead of crashing the mock.
 
-- A mocked tool server (an MCP server, for example) copies the real server's tool names,
-  descriptions and input and output schemas, so the model sees the same tools.
-- A mocked function replaces only its implementation, never its name, signature, docstring or
-  tool schema.
-- Errors use the exception types and error shapes the agent's code already handles. A failure the
-  agent should see is returned the way the real service returns it, not raised inside the mock.
-
-Before freezing, check behavior that could affect the graded outcome against the declared
-service's documentation or observed behavior: defaults such as search scope, implicit side
-effects, partial results and unsupported requests. Keep descriptions and annotations consistent
-with that behavior. Record the supporting source in `MOCKS.md`.
-For a synthetic interface or an intentional adaptation, state the contract and consequential
-differences explicitly, and limit claims accordingly. A useful test condition need not reproduce
-every real service, but must not silently stand in for one with different behavior.
+Before freeze, check consequential defaults (such as search scope), implicit side effects,
+partial results and unsupported calls against documentation or observed service behavior.
+Align descriptions and annotations. Cite the source in `MOCKS.md`. For synthetic or adapted
+interfaces state the contract, material differences and resulting limits on claims.
 
 ### Fail closed
 
-- A call that no rule matches fails loudly and is journaled as unmatched. It never gets an
-  invented default reply and never falls through to the real service.
-- A mock installed by patching code is patched from harness code under `relai/harness/`, only
-  when a RELAI variable is set, so the project's normal runs are untouched and project code
-  never reads that variable.
-- Blocking the real hosts (pointing them at loopback inside the container) makes a call that
-  misses its mock fail. It does not catch a client that connects to a hard-coded IP address or
-  through an HTTP proxy, and `localhost` cannot be blocked this way. Confirm in the journal that
-  the calls actually arrived.
+- Fail unmatched calls visibly and journal them. Never invent defaults or call the real service.
+- Patch only from `relai/harness/` when a RELAI variable is set. Project code never reads it.
+- Loopback redirects miss hard-coded IPs, HTTP proxies and `localhost`. Check actual routing
+  and verify calls in the journal.
 
 ### Keep mock files out of the agent's view
 
-Mock definitions, handlers and data live outside the agent’s readable boundary, whether the
-runner uses a container or reviewed host containment.
-A mock's fixtures can hold exactly what a test checks for, and an agent that can read them is no
-longer being tested.
+Hide definitions, handlers and fixtures from the agent under container or reviewed host
+containment. Fixtures may reveal answers.
 
 ### Shared mocks and per-test state
 
-- A dependency's mock logic lives once in `relai/harness/mocks/`. Each test adds only a small file
-  with its own starting state and arguments.
-- Keep matching to routing (which call is this?). Put business rules in handler code that reads
-  and updates state, and vary replies per test by branching on arguments or state, not by copying
-  a mock.
+Keep shared logic in `relai/harness/mocks/`. Tests supply starting state and arguments only.
+Use matching for routing and stateful handlers for business rules. Branch on arguments or state.
 
 ### Deterministic and self-contained
 
-- Keep mutable data in an explicit state object, never in module globals, so it starts fresh in
-  each trial and its changes can be journaled.
-- Use seeded random sources and id sequences instead of `random` or `uuid`. Choose clock
-  behavior using [validity across runs](test-design.md#validity-across-runs), inspecting the time
-  sources the agent actually observes before choosing a controlled clock or actual time.
-- Keep mock behavior self-contained and reproducible. Additional files, outbound calls or
-  subprocesses need a task-relevant reason and must preserve containment, authorization and
-  evidence. A simulated-user provider is one such dependency; account for its data and cost.
-  A mock served at a base URL or as an MCP server listens only inside the trial.
-- Never import the agent's own project: a mock simulates the dependency, not the agent.
+- Start each trial with a fresh explicit state object and journal changes. Avoid mutable globals.
+- Seed randomness and ID sequences. Inspect actual clocks before
+  [choosing clock behavior](test-design.md#validity-across-runs).
+- Never import the agent's project. Base URL and MCP servers listen only inside the trial.
+- Justify additional files, outbound calls and subprocesses by task need. Preserve containment,
+  authorization and evidence. Account for simulated-user data and provider cost.
 
 ### In an agent-neutral test
 
-Use the agreed interaction boundary and selected runner, as [agent-neutral](agent-neutral.md)
-describes. MCP in a sidecar is the supplied Harbor implementation; other isolated service
-interfaces can satisfy the same guarantees.
+Use the agreed [interaction boundary](agent-neutral.md) and runner. Harbor supplies MCP
+sidecars. Other isolated interfaces can meet the same guarantees.
 
 ### Read a near miss as evidence
 
-When a call does not match, decide whether the agent's call was legitimate. If it was, fix the
-rule. If not, fix the scenario or the wiring. Never loosen a rule until it accepts anything; that
-hides the very behavior a test should see.
+For an unmatched legitimate call, correct the matching rule. Otherwise fix the scenario
+and wiring. Never mask a mismatch with a catch-all.

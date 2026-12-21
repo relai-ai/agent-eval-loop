@@ -31,12 +31,11 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (JUNK_DIRS, SETUP_RECORD, dir_digest, evals_config, fail, frozen_state, load_json,
-                     relai_root, test_key)
+                     relai_root, test_key, utc_now)
 
 INSTALL_DIR = "relai-setup"
 
@@ -222,7 +221,7 @@ def main() -> int:
         run_root.mkdir(parents=True, exist_ok=True)
         record_path.write_text(json.dumps({
             "setup": args.setup, "digest": setup_digest, "files": files, "skills": sorted(skills),
-            "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "tests": tests,
+            "built_at": utc_now(), "tests": tests,
         }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return status
 
