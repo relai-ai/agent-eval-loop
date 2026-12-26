@@ -884,6 +884,23 @@ class TriageTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.repo.close()
 
+    def test_trace_keeps_parallel_tool_results_linked_to_their_calls(self):
+        trace = [
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "a", "function": {"name": "lookup", "arguments": '{"order": 1}'}},
+                {"id": "b", "function": {"name": "lookup", "arguments": '{"order": 2}'}},
+            ]},
+            {"role": "tool", "tool_call_id": "b", "content": "shipped"},
+            {"role": "tool", "tool_call_id": "a", "content": "pending"},
+            {"role": "tool", "content": "no id"},
+        ]
+        text = load("triage").trace_text(trace, 1000)
+        self.assertEqual(text.splitlines()[-3:], [
+            '[tool tool_call_id="b"] shipped',
+            '[tool tool_call_id="a"] pending',
+            '[tool] no id',
+        ])
+
     def test_triage_needs_its_own_model_and_never_falls_back_to_the_judge(self):
         self.repo.write("relai/relai.toml", '[judge]\nprovider = "anthropic"\nmodel = "capable"\n')
         triage = load("triage")
