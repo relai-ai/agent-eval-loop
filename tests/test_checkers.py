@@ -265,6 +265,25 @@ class CheckTrajectoryTest(Base):
         path.write_text(ATIF_V2.read_text().replace("Shipped", "Cancelled"))
         self.assertIn("not an exact prefix", self.repo.run(*args).stdout)
 
+    def test_native_v2_child_lineage(self):
+        self.repo.write("relai/relai.toml", '[runner]\nkind = "native"\n')
+        records = [json.loads(line) for line in ATIF_V2.read_text().splitlines()]
+        child, step = records[-2:]
+        grandchild = dict(child, trajectory_id="grandchild",
+                          trajectory=dict(child["trajectory"], parent_trajectory_id="child", parent_step_id=1))
+        records.extend([grandchild, dict(step, trajectory_id="grandchild")])
+        for parent in ("child", "grandchild", "main"):
+            with self.subTest(parent=parent):
+                child["trajectory"].update(parent_trajectory_id=parent, parent_step_id=2 if parent == "main" else 1)
+                text = "\n".join(json.dumps(record) for record in records)
+                path = self.repo.write("trajectory.atif.jsonl", text)
+                result = self.repo.run("check_trajectory.py", str(path), "--turns", "1", "--json")
+                if parent == "main":
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("cycle in parent trajectory lineage", result.stdout)
+
     def test_v2_rejects_event_stream_and_incomplete_records(self):
         for text in (ATIF_V2.read_text().replace("trajectories", "events"),
                      ATIF_V2.read_text().replace('"step_count":2', '"step_count":3')):
