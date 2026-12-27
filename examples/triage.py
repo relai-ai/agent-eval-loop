@@ -124,6 +124,8 @@ def trace_text(trace, max_chars: int) -> str:
         parts = []
         for m in trace:
             role = m.get("role", "?")
+            if role == "tool" and m.get("tool_call_id") is not None:
+                role = f'tool tool_call_id={json.dumps(m["tool_call_id"], ensure_ascii=False)}'
             content = m.get("content")
             content = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
             calls = m.get("tool_calls")

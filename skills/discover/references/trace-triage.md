@@ -47,6 +47,7 @@ removes only declared secret values. Redaction does not itself authorize externa
 ## If using the example
 
 - Normalize once to JSONL: `{"id", "trace": [{"role", "content", "tool_calls"?}, ...], "meta": {...}}`.
+  Keep `tool_call_id` on tool messages when available so each result stays linked to its call.
   Keep stable ids so incremental runs skip completed traces. The example resumes by id only;
   use a fresh ingest or adapt it when source content, policy or analysis assumptions change. Keep
   the adapter and normalized input under `relai/work/discover/<ingest-id>/`.
