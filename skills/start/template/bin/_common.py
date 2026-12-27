@@ -240,6 +240,16 @@ def load_trajectory(path: Path) -> dict:
         parent = item.get("parent_trajectory_id")
         if item is not root and (not isinstance(parent, str) or parent not in trajectories):
             raise ValueError("missing parent trajectory")
+    rooted = {root["trajectory_id"]}
+    for tid in trajectories:
+        path_ids = set()
+        current = tid
+        while current not in rooted:
+            if current in path_ids:
+                raise ValueError("cycle in parent trajectory lineage")
+            path_ids.add(current)
+            current = trajectories[current]["parent_trajectory_id"]
+        rooted.update(path_ids)
     return {**root, "schema_version": meta["schema_version"],
             "subtrajectories": [t for t in trajectories.values() if t is not root]}
 
